@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="fr">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="HomeWise — Application budgétaire étudiante sans interruption publicitaire (PWA)" />
+    <meta name="theme-color" content="#1B365D" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="HomeWise" />
+    <title>HomeWise — Espace Étudiant Pro</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="assets/icons/icon-192.svg" />
+    <link rel="apple-touch-icon" href="assets/icons/icon-192.svg" />
+    <link rel="stylesheet" href="assets/css/styles.css" />
+</head>
+
+<body>
+    <div id="app" class="app-shell compact-mode">
+        <!-- PORTAIL DÉDIÉ CONNEXION & INSCRIPTION -->
+        <section id="auth-portal" aria-label="Connexion et inscription HomeWise" class="auth-wrap safe-top safe-bottom">
+            <div class="auth-card">
+                <div class="brand-row">
+                    <div class="brand-identity">
+                        <div class="brand-mark">HW</div>
+                        <div>
+                            <h1 class="brand-title">HomeWise</h1>
+                            <p class="brand-subtitle">Ton espace étudiant clair et rapide</p>
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:6px;">
+                        <button id="portal-btn-install" type="button" class="btn btn-accent btn-sm touch-min">Installer</button>
+                        <button id="portal-btn-viewport" type="button" class="btn btn-soft btn-sm touch-min">Centré</button>
+                    </div>
+                </div>
+
+                <div class="segmented-tabs" role="tablist" aria-label="Choisir connexion ou inscription">
+                    <button id="portal-tab-login" type="button" role="tab" aria-selected="true" class="seg-tab active touch-min">Se connecter</button>
+                    <button id="portal-tab-register" type="button" role="tab" aria-selected="false" class="seg-tab touch-min">S'enregistrer</button>
+                </div>
+
+                <div id="portal-feedback" class="hidden feedback-box" role="alert"></div>
+
+                <!-- CONNEXION -->
+                <div id="portal-login-panel" class="form-stack auth-pane-anim">
+                    <form id="portal-login-form" novalidate class="form-stack">
+                        <div>
+                            <label for="login-identifier" class="field-label">Identifiant (e-mail, téléphone, pseudo ou matricule)</label>
+                            <input id="login-identifier" class="field-input" type="text" autocomplete="username" placeholder="Ex. +243 81 420 1190 ou Grâce K." />
+                        </div>
+                        <div class="grid-2 sm-two">
+                            <div>
+                                <label for="login-password" class="field-label">Mot de passe</label>
+                                <input id="login-password" class="field-input" type="password" autocomplete="current-password" placeholder="Mot de passe" />
+                            </div>
+                            <div>
+                                <label for="login-pin" class="field-label">Code PIN (4 chiffres)</label>
+                                <input id="login-pin" class="field-input tabular-nums" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Ex. 1234" />
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-full touch-min">Entrer dans mon espace</button>
+                    </form>
+
+                    <div class="demo-section">
+                        <span class="demo-heading">Comptes de démonstration</span>
+                        <div id="portal-quick-accounts" class="form-stack" style="gap:7px;"></div>
+                    </div>
+                </div>
+
+                <!-- INSCRIPTION -->
+                <div id="portal-register-panel" class="hidden auth-pane-anim">
+                    <form id="portal-register-form" novalidate class="form-stack">
+                        <div class="grid-2 sm-two">
+                            <div>
+                                <label for="reg-name" class="field-label">Nom ou pseudo *</label>
+                                <input id="reg-name" class="field-input" type="text" placeholder="Ex. Sarah M." />
+                                <p id="err-reg-name" class="hidden field-error"></p>
+                            </div>
+                            <div>
+                                <label for="reg-contact" class="field-label">E-mail ou téléphone *</label>
+                                <input id="reg-contact" class="field-input" type="text" inputmode="tel" placeholder="Ex. +243 81 000 0000" />
+                                <p id="err-reg-contact" class="hidden field-error"></p>
+                            </div>
+                        </div>
+                        <div class="grid-2 always-two">
+                            <div>
+                                <label for="reg-password" class="field-label">Mot de passe</label>
+                                <input id="reg-password" class="field-input" type="password" autocomplete="new-password" placeholder="Min. 4 car." />
+                                <p id="err-reg-password" class="hidden field-error"></p>
+                            </div>
+                            <div>
+                                <label for="reg-pin" class="field-label">Code PIN (4 chiffres) *</label>
+                                <input id="reg-pin" class="field-input tabular-nums" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Ex. 1234" />
+                                <p id="err-reg-pin" class="hidden field-error"></p>
+                            </div>
+                        </div>
+                        <div class="grid-2 sm-two">
+                            <div>
+                                <label for="reg-university" class="field-label">Établissement *</label>
+                                <input id="reg-university" class="field-input" type="text" placeholder="Ex. UNIKIN / ISC" />
+                                <p id="err-reg-university" class="hidden field-error"></p>
+                            </div>
+                            <div>
+                                <label for="reg-level" class="field-label">Promotion / Niveau</label>
+                                <input id="reg-level" class="field-input" type="text" placeholder="Ex. L2 Sciences" />
+                            </div>
+                        </div>
+                        <div class="grid-2 always-two">
+                            <div>
+                                <label for="reg-currency" class="field-label">Devise</label>
+                                <select id="reg-currency" class="field-input">
+                                    <option value="USD">USD ($)</option>
+                                    <option value="CDF">CDF (FC)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="reg-rate" class="field-label">Taux (CDF / 1 $)</label>
+                                <input id="reg-rate" class="field-input tabular-nums" type="number" inputmode="decimal" min="100" step="10" value="2800" />
+                            </div>
+                        </div>
+                        <button id="btn-submit-register" type="submit" class="btn btn-primary btn-full touch-min">Créer mon compte et continuer</button>
+                    </form>
+                </div>
+            </div>
+        </section>
+
+        <!-- ESPACE PRINCIPAL -->
+        <div id="official-workspace" class="hidden" style="flex:1; display:flex; flex-direction:column;">
+            <!-- MODALE MISE À JOUR OBLIGATOIRE + LECTEUR D'ANNONCES ACCUMULÉES -->
+            <div id="mandatory-update-modal" class="hidden lock-overlay" role="dialog" aria-modal="true" aria-labelledby="update-target-version">
+                <div class="lock-card">
+                    <!-- Étape 1 : Annonce de la mise à jour obligatoire -->
+                    <div id="update-intro-pane" class="form-stack">
+                        <div style="display:flex; align-items:center; gap:10px;">
+                            <div class="brand-mark" style="width:40px; height:40px;">HW</div>
+                            <div>
+                                <h2 id="update-target-version" class="card-title" style="font-size:15.5px;">Mise à jour obligatoire v1.7.0</h2>
+                                <p class="card-caption">Requise pour continuer à synchroniser ton compte</p>
+                            </div>
+                        </div>
+                        <div class="soft-panel">
+                            <p id="update-release-notes" class="card-caption" style="margin:0; color:var(--text-main);">
+                                Nouveau moteur graphique, sauvegarde cloud renforcée et optimisations batterie.
+                            </p>
+                            <span id="update-queued-ads-badge" class="status-pill" style="align-self:flex-start;">
+                                3 annonce(s) accumulée(s) prête(s)
+                            </span>
+                        </div>
+                        <p class="card-caption" style="margin:0;">
+                            Pendant le téléchargement des nouveaux fichiers, tes annonces partenaires mises en réserve hors-écran vont défiler sans jamais te couper pendant tes études.
+                        </p>
+                        <button id="btn-start-mandatory-update" type="button" class="btn btn-primary btn-full touch-min">
+                            Lancer la mise à jour maintenant
+                        </button>
+                    </div>
+
+                    <!-- Étape 2 : Défilement séquentiel des annonces accumulées pendant la mise à jour -->
+                    <div id="update-ads-player-pane" class="hidden form-stack">
+                        <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px;">
+                            <span id="update-overall-label" style="font-weight:700; color:var(--brand);">Téléchargement mise à jour...</span>
+                            <span id="ad-sequence-counter" class="status-pill tabular-nums">Annonce 1 / 3</span>
+                        </div>
+                        <div class="progress-track">
+                            <div id="update-overall-progress" class="progress-fill" style="width:20%; background:var(--accent);"></div>
+                        </div>
+
+                        <div id="ad-spotlight-container" class="ad-spotlight-card">
+                            <div class="ad-badge-top">
+                                <span id="ad-sponsor-name">Partenaire Campus</span>
+                                <span id="ad-sponsor-badge" style="background:rgba(255,255,255,0.2); padding:2px 7px; border-radius:999px;">Sponsorisé</span>
+                            </div>
+                            <h3 id="ad-sponsor-title" style="margin:0; font-size:16px; font-weight:800; line-height:1.3;">Titre de l'offre</h3>
+                            <p id="ad-sponsor-desc" style="margin:0; font-size:12.5px; opacity:0.92; line-height:1.45;">Description de l'offre partenaire.</p>
+                            <a id="ad-sponsor-cta" href="#" class="ad-cta-link">Découvrir l'offre</a>
+                        </div>
+
+                        <button id="btn-next-queued-ad" type="button" class="btn btn-primary btn-full touch-min" disabled>
+                            Installation en cours (4s)...
+                        </button>
+                    </div>
+
+                    <!-- Étape 3 : Mise à jour terminée -->
+                    <div id="update-complete-pane" class="hidden form-stack" style="text-align:center;">
+                        <div class="brand-mark" style="margin:0 auto; background:var(--accent);">✓</div>
+                        <h3 class="card-title" style="font-size:16px;">Mise à jour installée !</h3>
+                        <p id="update-done-summary" class="card-caption" style="margin:0; color:var(--text-main);"></p>
+                        <button id="btn-finish-update-modal" type="button" class="btn btn-accent btn-full touch-min">
+                            Accéder à HomeWise
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- VERROUILLAGE PIN -->
+            <div id="pin-lock-screen" class="hidden lock-overlay">
+                <div class="lock-card">
+                    <div style="text-align:center;">
+                        <div class="brand-mark" style="margin:0 auto 10px;">HW</div>
+                        <h2 class="card-title" style="font-size:16px;">Session verrouillée</h2>
+                        <p id="lock-account-subtitle" class="card-caption">Saisissez votre code PIN à 4 chiffres</p>
+                    </div>
+                    <form id="unlock-pin-form" class="form-stack">
+                        <div>
+                            <label for="unlock-pin-input" class="field-label">Code PIN (4 chiffres)</label>
+                            <input id="unlock-pin-input" class="field-input tabular-nums" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" style="text-align:center; font-size:18px; font-weight:700;" />
+                        </div>
+                        <p id="unlock-pin-error" class="hidden field-error" style="text-align:center;">Code PIN incorrect.</p>
+                        <button type="submit" class="btn btn-primary btn-full touch-min">Déverrouiller</button>
+                    </form>
+                    <div style="padding-top:10px; border-top:1px solid var(--border); display:flex; justify-content:space-between; gap:8px; font-size:11.5px;">
+                        <button id="btn-lock-switch-account" type="button" class="btn btn-soft btn-sm">Changer de compte</button>
+                        <button id="btn-lock-logout" type="button" class="btn btn-danger-outline btn-sm">Se déconnecter</button>
+                    </div>
+                </div>
+            </div>
+
+            <header class="top-bar safe-top">
+                <div class="top-row-main">
+                    <div class="brand-identity">
+                        <div class="mini-avatar">HW</div>
+                        <div style="min-width:0; flex:1;">
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <strong style="font-size:13.5px; font-weight:800;">HomeWise</strong>
+                                <span id="header-account-name" style="font-size:12px; color:var(--text-muted); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:110px;">Étudiant</span>
+                                <span id="header-verify-badge" class="status-pill">Vérifié</span>
+                            </div>
+                            <p id="header-account-meta" class="card-caption" style="margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">RDC • Année académique</p>
+                        </div>
+                    </div>
+                    <div class="top-actions">
+                        <button id="btn-toggle-theme" type="button" class="btn btn-soft btn-sm" style="min-height:34px;">Sombre</button>
+                        <button id="btn-viewport-mode" type="button" class="btn btn-soft btn-sm" style="min-height:34px;">Centré</button>
+                        <button id="btn-lock-pin" type="button" class="btn btn-soft btn-sm" style="min-height:34px;">PIN</button>
+                        <button id="btn-header-logout" type="button" class="btn btn-danger-outline btn-sm" style="min-height:34px;">Quitter</button>
+                    </div>
+                </div>
+                <div class="sync-strip">
+                    <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                        <button id="btn-toggle-network" type="button" class="btn btn-secondary btn-sm" style="padding:4px 8px; min-height:30px;">
+                            <span id="network-dot" class="net-dot"></span>
+                            <span id="network-label">Hors ligne</span>
+                        </button>
+                        <span style="color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                            File sync : <strong id="sync-queue-count" class="tabular-nums" style="color:var(--text-main);">0</strong>
+                        </span>
+                    </div>
+                    <div style="display:flex; gap:6px;">
+                        <button id="btn-print-statement" type="button" class="btn btn-soft btn-sm" style="padding:5px 8px; min-height:30px;">Relevé PDF</button>
+                        <button id="btn-sync-now" type="button" class="btn btn-primary btn-sm" style="padding:5px 10px; min-height:30px;">Synchroniser</button>
+                    </div>
+                </div>
+            </header>
+
+            <div id="toast-banner" class="hidden toast-bar" role="status">
+                <span id="toast-message"></span>
+                <button id="btn-close-toast" type="button" class="btn btn-soft btn-sm" style="padding:2px 8px; min-height:28px;">✕</button>
+            </div>
+
+            <main class="main-content">
+                <!-- ACCUEIL -->
+                <div id="tab-view-accueil" class="tab-pane">
+                    <section id="performance-chart-card" class="app-card">
+                        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px;">
+                            <div>
+                                <h2 class="card-title">Performance Chart</h2>
+                                <p class="card-caption">Rythme de dépenses, repère &amp; réserve sur 7 jours</p>
+                            </div>
+                            <span id="perf-delta-pill" class="status-pill tabular-nums" style="background:var(--mint-card); color:var(--accent);">+100% maîtrise</span>
+                        </div>
+
+                        <div class="chart-legend">
+                            <span class="legend-item"><span class="legend-dot" style="background:#0F766E;"></span>Reste dispo</span>
+                            <span class="legend-item"><span class="legend-dot" style="background:#D97706;"></span>Dépenses cumulées</span>
+                            <span class="legend-item"><span class="legend-dot" style="background:#7C3AED;"></span>Matelas protégé</span>
+                        </div>
+
+                        <div class="chart-frame">
+                            <svg id="performance-svg" class="chart-svg" viewBox="0 0 360 148" aria-label="Graphique de performance budgétaire">
+                                <defs>
+                                    <linearGradient id="hwAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                                        <stop offset="0%" stop-color="#0F766E" stop-opacity="0.22" />
+                                        <stop offset="100%" stop-color="#0F766E" stop-opacity="0.01" />
+                                    </linearGradient>
+                                </defs>
+                                <line x1="8" y1="24" x2="352" y2="24" stroke="var(--border)" stroke-dasharray="3 3" />
+                                <line x1="8" y1="68" x2="352" y2="68" stroke="var(--border)" stroke-dasharray="3 3" />
+                                <line x1="8" y1="112" x2="352" y2="112" stroke="var(--border)" stroke-dasharray="3 3" />
+                                <path id="perf-area-path" d="" fill="url(#hwAreaGrad)" />
+                                <path id="perf-reserve-path" class="chart-line-anim" d="" fill="none" stroke="#7C3AED" stroke-width="2" stroke-linecap="round" />
+                                <path id="perf-spent-path" class="chart-line-anim" d="" fill="none" stroke="#D97706" stroke-width="2.2" stroke-linecap="round" />
+                                <path id="perf-avail-path" class="chart-line-anim" d="" fill="none" stroke="#0F766E" stroke-width="2.6" stroke-linecap="round" />
+                                <g id="perf-points-group"></g>
+                            </svg>
+                            <div class="chart-axis-labels tabular-nums">
+                                <span>J1</span><span>J2</span><span>J3</span><span>J4</span><span>J5</span><span>J6</span><span>J7</span>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section id="challenge-card" class="app-card">
+                        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px;">
+                            <div>
+                                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                    <h2 class="card-title">Défi « 7 Jours Sans Dérapage »</h2>
+                                    <span id="streak-badge" class="status-pill tabular-nums">Série : 0 j</span>
+                                    <span id="shield-badge" class="status-pill" style="background:var(--surface-soft); color:var(--text-muted); border:1px solid var(--border);">Bouclier 7j : verrouillé</span>
+                                </div>
+                                <p class="card-caption">Garde ton rythme sous contrôle et valide ta journée pour faire grimper ta série.</p>
+                            </div>
+                        </div>
+
+                        <div class="form-stack" style="gap:6px;">
+                            <div style="display:flex; justify-content:space-between; font-size:11.5px;" class="tabular-nums">
+                                <span id="challenge-progress-text" style="font-weight:700;">0 / 7 jours validés</span>
+                                <span id="challenge-best-text" style="color:var(--text-muted);">Record : 0 j</span>
+                            </div>
+                            <div class="progress-track">
+                                <div id="challenge-bar" class="progress-fill" style="width:0%; background:var(--accent);"></div>
+                            </div>
+                        </div>
+
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding-top:4px;">
+                            <p id="challenge-status-hint" class="card-caption" style="margin:0; flex:1;">
+                                Astuce : note tes dépenses dans le Carnet puis valide ta journée.
+                            </p>
+                            <button id="btn-validate-day" type="button" class="btn btn-accent btn-sm touch-min" style="flex-shrink:0;">Valider Jour</button>
+                        </div>
+                    </section>
+
+                    <section id="weekly-recap-card" class="app-card">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                            <div>
+                                <h2 class="card-title">Résumé auto de fin de semaine</h2>
+                                <p id="recap-period-caption" class="card-caption">Période active • Calcul automatique</p>
+                            </div>
+                            <span id="recap-verdict-badge" class="status-pill">Semaine maîtrisée</span>
+                        </div>
+
+                        <div class="grid-3 tabular-nums">
+                            <div class="stat-tile stat-tile--peach">
+                                <span class="stat-tile-label">Total dépensé</span>
+                                <strong id="recap-total-spent" class="stat-tile-value">0,00 $</strong>
+                                <span id="recap-entries-count" class="stat-tile-sub">0 sortie</span>
+                            </div>
+                            <div class="stat-tile stat-tile--mint">
+                                <span class="stat-tile-label">Écart vs repère</span>
+                                <strong id="recap-variance-amount" class="stat-tile-value" style="color:var(--accent);">−0,00 $</strong>
+                                <span id="recap-variance-label" class="stat-tile-sub">Marge sous repère</span>
+                            </div>
+                            <div class="stat-tile stat-tile--lavender">
+                                <span class="stat-tile-label">Série tenue</span>
+                                <strong id="recap-streak-value" class="stat-tile-value" style="color:var(--brand);">0 j</strong>
+                                <span id="recap-streak-sub" class="stat-tile-sub">Record : 0 j</span>
+                            </div>
+                        </div>
+
+                        <div style="padding-top:8px; border-top:1px solid var(--border); display:flex; justify-content:space-between; gap:8px; font-size:11.5px; color:var(--text-muted);" class="tabular-nums">
+                            <span id="recap-anchor-line">Repère : 45,00 $</span>
+                            <span id="recap-remaining-line" style="font-weight:700; color:var(--text-main);">Reste : 0,00 $</span>
+                        </div>
+                    </section>
+
+                    <section class="app-card">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                            <div>
+                                <h2 class="card-title">Canaux &amp; Poids des postes</h2>
+                                <p class="card-caption">Soldes par moyen de paiement et ventilation des dépenses</p>
+                            </div>
+                            <span class="status-pill">Analytique</span>
+                        </div>
+                        <div id="channels-breakdown-list" class="form-stack tabular-nums" style="gap:8px;"></div>
+                        <div style="padding-top:8px; border-top:1px solid var(--border);">
+                            <span class="demo-heading" style="display:block; margin-bottom:8px;">Dépenses par catégorie</span>
+                            <div id="categories-breakdown-list" class="form-stack tabular-nums" style="gap:8px;"></div>
+                        </div>
+                    </section>
+
+                    <section class="app-card">
+                        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <span class="demo-heading">Semaine</span>
+                                <span id="sim-day-badge" class="status-pill tabular-nums" style="background:var(--surface-soft); color:var(--text-main); border:1px solid var(--border);">Jour 1</span>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:6px;">
+                                <label for="period-select" class="sr-only">Période académique</label>
+                                <select id="period-select" class="field-input" style="width:auto; padding:6px 10px; font-size:12px; font-weight:600;"></select>
+                                <button id="btn-new-period" type="button" class="btn btn-soft btn-sm touch-min">+ Période</button>
+                            </div>
+                        </div>
+
+                        <div id="new-period-box" class="hidden soft-panel">
+                            <strong style="font-size:12px;">Nouvelle période académique</strong>
+                            <input id="new-period-label" class="field-input" type="text" placeholder="Ex. Semestre 2 - Cours" />
+                            <select id="new-period-type" class="field-input">
+                                <option value="cours">Cours</option>
+                                <option value="examens">Session Examens</option>
+                                <option value="vacances">Vacances</option>
+                            </select>
+                            <div style="display:flex; justify-content:flex-end; gap:8px;">
+                                <button id="btn-cancel-period" type="button" class="btn btn-soft btn-sm">Annuler</button>
+                                <button id="btn-create-period" type="button" class="btn btn-primary btn-sm">Ajouter</button>
+                            </div>
+                        </div>
+
+                        <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:10px;">
+                            <div>
+                                <span class="card-caption">Reste disponible semaine (matelas exclu)</span>
+                                <p id="weekly-available-display" class="hero-amount tabular-nums">0,00 $</p>
+                                <p id="weekly-secondary-display" class="card-caption tabular-nums">Équivalent : 0 FC</p>
+                            </div>
+                            <div style="text-align:right;">
+                                <span id="rhythm-badge" class="status-pill" style="display:inline-flex; align-items:center; gap:6px; padding:5px 10px; font-size:11.5px; border:1px solid var(--border); background:var(--surface-soft);">
+                                    <span id="rhythm-dot" class="net-dot"></span>
+                                    <span id="rhythm-label">Sain</span>
+                                </span>
+                                <p id="rhythm-detail" class="card-caption" style="max-width:140px;">Cadence maîtrisée</p>
+                            </div>
+                        </div>
+
+                        <div class="form-stack" style="gap:6px;">
+                            <div style="display:flex; justify-content:space-between; font-size:11.5px; color:var(--text-muted);" class="tabular-nums">
+                                <span id="pace-summary">Dépenses période : 0,00 $</span>
+                                <span id="days-left-summary">6 jours restants</span>
+                            </div>
+                            <div class="progress-track">
+                                <div id="rhythm-bar" class="progress-fill" style="width:0%; background:var(--brand);"></div>
+                            </div>
+                        </div>
+
+                        <div style="padding-top:10px; border-top:1px solid var(--border); display:flex; gap:8px;">
+                            <button id="btn-load-demo" type="button" class="btn btn-primary btn-sm touch-min" style="flex:1;">Simuler semaine en home</button>
+                            <button id="btn-advance-day" type="button" class="btn btn-soft btn-sm touch-min tabular-nums">+1 jour</button>
+                        </div>
+                    </section>
+
+                    <section class="app-card">
+                        <div>
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <h2 class="card-title">Matelas Unforeseen</h2>
+                                <span class="status-pill">Protégé • Hors semaine</span>
+                                <span id="matelas-status-pill" class="status-pill" style="background:var(--surface-soft); border:1px solid var(--border);">Complet</span>
+                            </div>
+                            <p class="card-caption">Réserve pour imprévus isolée. Intacte sauf puisage explicite vers un canal courant.</p>
+                        </div>
+
+                        <div class="reserve-box tabular-nums">
+                            <div>
+                                <span class="stat-tile-label">Solde protégé</span>
+                                <span id="matelas-balance" style="font-size:22px; font-weight:800;">15,00 $</span>
+                            </div>
+                            <div style="text-align:right;">
+                                <span class="stat-tile-label">Objectif cible</span>
+                                <span id="matelas-target" style="font-size:14px; font-weight:700;">20,00 $</span>
+                            </div>
+                        </div>
+
+                        <div class="grid-2 always-two">
+                            <button id="btn-open-draw" type="button" class="btn btn-soft btn-sm touch-min">Puiser pour imprévu</button>
+                            <button id="btn-open-topup" type="button" class="btn btn-primary btn-sm touch-min">Ajouter à la réserve</button>
+                        </div>
+
+                        <div id="matelas-action-box" class="hidden soft-panel">
+                            <div style="display:flex; justify-content:space-between; align-items:center;">
+                                <strong id="matelas-action-title" style="font-size:12px;">Action Matelas</strong>
+                                <button id="btn-close-matelas-box" type="button" class="btn btn-soft btn-sm" style="padding:4px 8px; min-height:28px;">Fermer</button>
+                            </div>
+                            <div class="grid-2 always-two">
+                                <div>
+                                    <label for="matelas-amount" class="field-label">Montant</label>
+                                    <input id="matelas-amount" class="field-input tabular-nums" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Ex. 5" />
+                                </div>
+                                <div>
+                                    <label for="matelas-currency" class="field-label">Devise</label>
+                                    <select id="matelas-currency" class="field-input">
+                                        <option value="USD">USD ($)</option>
+                                        <option value="CDF">CDF (FC)</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div>
+                                <label for="matelas-channel" class="field-label">Canal courant</label>
+                                <select id="matelas-channel" class="field-input">
+                                    <option value="M-Pesa">M-Pesa</option>
+                                    <option value="Airtel Money">Airtel Money</option>
+                                    <option value="Espèces">Espèces</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="matelas-reason" class="field-label">Motif</label>
+                                <input id="matelas-reason" class="field-input" type="text" placeholder="Ex. Médicament ou reconstitution" />
+                            </div>
+                            <button id="btn-confirm-matelas-action" type="button" class="btn btn-primary btn-full touch-min">Valider sur la réserve</button>
+                        </div>
+
+                        <div>
+                            <span class="demo-heading" style="display:block; margin-bottom:6px;">Puisages &amp; reconstitutions</span>
+                            <ul id="matelas-history" class="form-stack tabular-nums" style="gap:6px; margin:0; padding:0; list-style:none; max-height:116px; overflow-y:auto;"></ul>
+                        </div>
+                    </section>
+
+                    <section class="app-card">
+                        <div style="display:flex; align-items:center; justify-content:space-between;">
+                            <h2 class="card-title">Alertes &amp; Repères utiles</h2>
+                            <span id="home-alerts-count" class="status-pill tabular-nums">0</span>
+                        </div>
+                        <div id="alerts-list" class="form-stack" style="gap:8px;"></div>
+                    </section>
+                </div>
+
+                <!-- CARNET -->
+                <div id="tab-view-carnet" class="hidden tab-pane">
+                    <section class="app-card">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <h2 class="card-title">Saisie rapide &amp; Carnet</h2>
+                            <span class="card-caption" style="margin:0;">Devise &amp; taux conservés</span>
+                        </div>
+
+                        <div class="entry-tabs-grid" role="tablist">
+                            <button type="button" data-entry-type="entree" class="entry-tab entry-tab-btn touch-min" style="background:#1B365D; color:#fff; border-color:#1B365D;">+ Entrée</button>
+                            <button type="button" data-entry-type="depense" class="entry-tab entry-tab-btn touch-min">- Dépense</button>
+                            <button type="button" data-entry-type="imprevu" class="entry-tab entry-tab-btn touch-min">- Imprévu</button>
+                            <button type="button" data-entry-type="a_venir" class="entry-tab entry-tab-btn touch-min">À venir</button>
+                            <button type="button" data-entry-type="note" class="entry-tab entry-tab-btn entry-tab-span2 touch-min">Note (fatigue / stress / pulsion)</button>
+                        </div>
+
+                        <form id="quick-entry-form" class="form-stack">
+                            <div id="fields-movement" class="form-stack">
+                                <div class="grid-2 always-two">
+                                    <div>
+                                        <label for="entry-amount" class="field-label">Montant</label>
+                                        <input id="entry-amount" class="field-input tabular-nums" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Ex. 25 ou 3" />
+                                    </div>
+                                    <div>
+                                        <label for="entry-currency" class="field-label">Devise d'origine</label>
+                                        <select id="entry-currency" class="field-input">
+                                            <option value="USD">USD ($)</option>
+                                            <option value="CDF">CDF (FC)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="grid-2 always-two">
+                                    <div>
+                                        <label for="entry-channel" class="field-label">Canal</label>
+                                        <select id="entry-channel" class="field-input">
+                                            <option value="M-Pesa">M-Pesa</option>
+                                            <option value="Airtel Money">Airtel Money</option>
+                                            <option value="Espèces">Espèces</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label for="entry-category" class="field-label">Catégorie</label>
+                                        <input id="entry-category" class="field-input" list="category-suggestions" type="text" placeholder="Ex. repas, transport, cours" />
+                                        <datalist id="category-suggestions">
+                                            <option value="Repas &amp; Eau"></option>
+                                            <option value="Transport / Bus"></option>
+                                            <option value="Supports &amp; Impression"></option>
+                                            <option value="Forfait Internet / Appel"></option>
+                                            <option value="Loyer / Home"></option>
+                                            <option value="Santé / Pharmacie"></option>
+                                        </datalist>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label for="entry-motif" class="field-label">Motif court</label>
+                                    <input id="entry-motif" class="field-input" type="text" placeholder="Ex. dîner au home, soutien familial..." />
+                                </div>
+                            </div>
+
+                            <div id="fields-upcoming" class="hidden form-stack">
+                                <div>
+                                    <label for="upcoming-title" class="field-label">Titre / motif de l'échéance</label>
+                                    <input id="upcoming-title" class="field-input" type="text" placeholder="Ex. Achat de provision / part du home" />
+                                </div>
+                                <div class="grid-3">
+                                    <div>
+                                        <label for="upcoming-days" class="field-label">Dans X jours</label>
+                                        <input id="upcoming-days" class="field-input tabular-nums" type="number" inputmode="numeric" min="0" max="365" value="4" />
+                                    </div>
+                                    <div>
+                                        <label for="upcoming-amount" class="field-label">Montant est.</label>
+                                        <input id="upcoming-amount" class="field-input tabular-nums" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Optionnel" />
+                                    </div>
+                                    <div>
+                                        <label for="upcoming-currency" class="field-label">Devise</label>
+                                        <select id="upcoming-currency" class="field-input">
+                                            <option value="USD">USD ($)</option>
+                                            <option value="CDF">CDF (FC)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div id="fields-note" class="hidden form-stack">
+                                <div>
+                                    <label for="note-state" class="field-label">État contextuel</label>
+                                    <select id="note-state" class="field-input">
+                                        <option value="normal">normal</option>
+                                        <option value="fatigue">fatigue</option>
+                                        <option value="stress">stress</option>
+                                        <option value="pulsion">pulsion</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label for="note-text" class="field-label">Texte libre</label>
+                                    <input id="note-text" class="field-input" type="text" placeholder="Ex. fatigue après les examens" />
+                                </div>
+                            </div>
+
+                            <div id="movement-context-row" style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                                <label for="movement-context" class="field-label" style="margin:0;">État lors de la saisie :</label>
+                                <select id="movement-context" class="field-input" style="width:auto;">
+                                    <option value="normal">normal</option>
+                                    <option value="fatigue">fatigue</option>
+                                    <option value="stress">stress</option>
+                                    <option value="pulsion">pulsion</option>
+                                </select>
+                            </div>
+
+                            <button id="btn-submit-entry" type="submit" class="btn btn-primary btn-full touch-min">Enregistrer dans le carnet</button>
+                        </form>
+                    </section>
+
+                    <section class="app-card">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                            <h2 class="card-title">Historique de la période</h2>
+                            <select id="history-type-filter" class="field-input" style="width:auto; padding:6px 10px; font-weight:600;">
+                                <option value="all">Toutes les écritures</option>
+                                <option value="entree">Entrées (+)</option>
+                                <option value="depense">Dépenses (-)</option>
+                                <option value="imprevu">Imprévus (-)</option>
+                                <option value="a_venir">À venir</option>
+                                <option value="note">Notes contextuelles</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label for="history-search-input" class="sr-only">Rechercher dans le carnet</label>
+                            <input id="history-search-input" class="field-input" type="search" placeholder="Rechercher par motif, catégorie ou canal..." />
+                        </div>
+
+                        <div style="display:flex; flex-wrap:wrap; gap:8px; padding-top:8px; border-top:1px solid var(--border);">
+                            <button id="btn-export-json" type="button" class="btn btn-soft btn-sm touch-min">Backup JSON</button>
+                            <label class="btn btn-soft btn-sm touch-min" style="cursor:pointer;">
+                                Restaurer JSON
+                                <input id="btn-import-json-file" type="file" accept=".json,application/json" class="sr-only" />
+                            </label>
+                            <button id="btn-export-csv" type="button" class="btn btn-soft btn-sm touch-min">Export CSV</button>
+                            <button id="btn-reset-data" type="button" class="btn btn-danger-outline btn-sm touch-min">Réinitialiser</button>
+                        </div>
+
+                        <div id="reset-confirm-box" class="hidden soft-panel">
+                            <strong style="color:var(--danger); font-size:12px;">Réinitialiser le scénario et les données locales ?</strong>
+                            <div style="display:flex; justify-content:flex-end; gap:8px;">
+                                <button id="btn-cancel-reset" type="button" class="btn btn-secondary btn-sm">Annuler</button>
+                                <button id="btn-confirm-reset" type="button" class="btn btn-primary btn-sm" style="background:var(--danger);">Confirmer</button>
+                            </div>
+                        </div>
+
+                        <div id="export-box" class="hidden soft-panel" style="background:#0F172A; color:#FFFFFF; border-color:#1E293B;">
+                            <div style="display:flex; justify-content:space-between; align-items:center;">
+                                <strong id="export-box-title" style="font-size:12px;">Export des données</strong>
+                                <div style="display:flex; gap:6px;">
+                                    <button id="btn-copy-export" type="button" class="btn btn-secondary btn-sm">Copier</button>
+                                    <button id="btn-close-export" type="button" class="btn btn-secondary btn-sm">Fermer</button>
+                                </div>
+                            </div>
+                            <textarea id="export-textarea" rows="6" readonly class="field-input tabular-nums" style="font-family:ui-monospace, monospace; font-size:11px; background:#1E293B; color:#F8FAFC; border-color:#334155;"></textarea>
+                        </div>
+
+                        <div id="history-list" class="history-scroll tabular-nums"></div>
+                    </section>
+                </div>
+
+                <!-- RAPPELS -->
+                <div id="tab-view-rappels" class="hidden tab-pane">
+                    <section class="app-card">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                            <div>
+                                <h2 class="card-title">Rappels d'échéances (« À venir »)</h2>
+                                <p class="card-caption">planifie → déclenche → confirme / reporte / annule</p>
+                            </div>
+                            <button id="btn-trigger-due" type="button" class="btn btn-primary btn-sm touch-min">Déclencher dus</button>
+                        </div>
+                        <div id="reminders-list" class="form-stack" style="gap:8px;"></div>
+                    </section>
+                </div>
+
+                <!-- COMPTE -->
+                <div id="tab-view-compte" class="hidden tab-pane">
+                                        <!-- Carte Réparation Générale Automatique -->
+                    <section class="app-card">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                            <div>
+                                <h2 class="card-title">Réparation Générale Automatique</h2>
+                                <p class="card-caption">Auto-diagnostic des soldes, caches et structures locales</p>
+                            </div>
+                            <span id="system-health-badge" class="status-pill" style="background:var(--mint-card); color:var(--accent);">Optimal • 0 erreur</span>
+                        </div>
+                        <p id="system-health-detail" class="card-caption" style="margin:0;">
+                            Vérification automatique active au démarrage et lors de chaque synchronisation.
+                        </p>
+                        <button id="btn-run-auto-repair" type="button" class="btn btn-soft btn-full touch-min">
+                            Lancer un diagnostic &amp; réparation complète
+                        </button>
+                    </section>
+
+                    <!-- Carte Système de Mises à Jour & Publicités Différées -->
+                    <section class="app-card">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                            <div>
+                                <h2 class="card-title">Mises à jour &amp; Annonces différées</h2>
+                                <p class="card-caption">0 pub en session • Diffusion regroupée lors des mises à jour</p>
+                            </div>
+                            <span id="app-installed-version-label" class="status-pill tabular-nums">v1.6.0</span>
+                        </div>
+                        <div class="grid-2 always-two tabular-nums">
+                            <div class="stat-tile stat-tile--mint">
+                                <span class="stat-tile-label">File accumulée</span>
+                                <strong id="ads-queued-count-label" class="stat-tile-value" style="font-size:13px;">0 / 5 en réserve</strong>
+                                <span class="stat-tile-sub">Silencieux en ligne</span>
+                            </div>
+                            <div class="stat-tile stat-tile--lavender">
+                                <span class="stat-tile-label">Bilan diffusion</span>
+                                <strong id="ads-delivered-total-label" class="stat-tile-value" style="font-size:13px;">0 diffusée(s)</strong>
+                                <span class="stat-tile-sub">Pendant les MàJ</span>
+                            </div>
+                        </div>
+                        <button id="btn-simulate-mandatory-update" type="button" class="btn btn-primary btn-full touch-min">
+                            Simuler une mise à jour obligatoire (diffuser la file)
+                        </button>
+                    </section>
+
+                    <section id="account-drawer" class="app-card">
+                        <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:10px; border-bottom:1px solid var(--border);">
+                            <div>
+                                <h2 class="card-title">Compte Étudiant &amp; Statut Académique</h2>
+                                <p class="card-caption">Profil, préférences et stockage IndexedDB</p>
+                            </div>
+                            <button id="btn-install-pwa" type="button" class="btn btn-primary btn-sm touch-min">Installer l'app</button>
+                        </div>
+
+                        <div class="soft-panel">
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                                <label for="account-switcher" class="field-label" style="margin:0;">Compte actif</label>
+                                <button id="btn-logout-portal" type="button" class="btn btn-danger-outline btn-sm">Se déconnecter</button>
+                            </div>
+                            <select id="account-switcher" class="field-input" style="font-weight:600;"></select>
+                            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+                                <div style="font-size:12px;">
+                                    <span style="color:var(--text-muted);">Statut : </span>
+                                    <strong id="drawer-verify-status">vérifié</strong>
+                                </div>
+                                <div style="display:flex; gap:6px;">
+                                    <button id="btn-verify-student" type="button" class="btn btn-primary btn-sm">Vérifier statut</button>
+                                    <button id="btn-renew-year" type="button" class="btn btn-secondary btn-sm">Renouveler année</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <form id="account-form" class="form-stack">
+                            <strong style="font-size:12.5px;">Créer un compte étudiant ou modifier le profil</strong>
+                            <div class="grid-2 sm-two">
+                                <div>
+                                    <label for="acc-name" class="field-label">Nom ou pseudo</label>
+                                    <input id="acc-name" class="field-input" type="text" placeholder="Ex. Grâce K." />
+                                </div>
+                                <div>
+                                    <label for="acc-contact" class="field-label">E-mail ou téléphone RDC</label>
+                                    <input id="acc-contact" class="field-input" type="text" inputmode="tel" placeholder="Ex. +243 81 000 0000" />
+                                </div>
+                            </div>
+                            <div class="grid-2 sm-two">
+                                <div>
+                                    <label for="acc-university" class="field-label">Établissement / Université</label>
+                                    <input id="acc-university" class="field-input" type="text" placeholder="Ex. UNIKIN / ISC / UPN" />
+                                </div>
+                                <div>
+                                    <label for="acc-matricule" class="field-label">Matricule étudiant</label>
+                                    <input id="acc-matricule" class="field-input tabular-nums" type="text" placeholder="Ex. ETU-2026-0412" />
+                                </div>
+                            </div>
+                            <div class="grid-2 always-two">
+                                <div>
+                                    <label for="acc-year" class="field-label">Année académique</label>
+                                    <input id="acc-year" class="field-input tabular-nums" type="text" placeholder="2026-2027" />
+                                </div>
+                                <div>
+                                    <label for="acc-pin" class="field-label">Nouveau PIN (4 chiffres)</label>
+                                    <input id="acc-pin" class="field-input tabular-nums" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Laisser vide pour garder" />
+                                </div>
+                            </div>
+                            <div style="display:flex; gap:8px;">
+                                <button type="submit" name="mode" value="create" class="btn btn-primary btn-sm touch-min" style="flex:1;">Créer ce compte étudiant</button>
+                                <button type="submit" name="mode" value="update" class="btn btn-soft btn-sm touch-min">Enregistrer profil</button>
+                            </div>
+                        </form>
+
+                        <div style="padding-top:12px; border-top:1px solid var(--border);" class="form-stack">
+                            <strong style="font-size:12.5px;">Repères monétaires &amp; rythme hebdomadaire</strong>
+                            <div class="grid-2 always-two">
+                                <div>
+                                    <label for="setting-currency" class="field-label">Devise de référence</label>
+                                    <select id="setting-currency" class="field-input" style="font-weight:600;">
+                                        <option value="USD">USD ($)</option>
+                                        <option value="CDF">CDF (FC)</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label for="setting-rate" class="field-label">Taux repère (CDF / 1 USD)</label>
+                                    <input id="setting-rate" class="field-input tabular-nums" type="number" inputmode="decimal" min="100" step="10" />
+                                </div>
+                            </div>
+                            <div class="grid-2 always-two">
+                                <div>
+                                    <label for="setting-threshold" class="field-label">Seuil alerte rythme (%)</label>
+                                    <input id="setting-threshold" class="field-input tabular-nums" type="number" inputmode="numeric" min="20" max="100" step="5" />
+                                </div>
+                                <div>
+                                    <label for="setting-week-days" class="field-label">Jours restants semaine</label>
+                                    <input id="setting-week-days" class="field-input tabular-nums" type="number" inputmode="numeric" min="1" max="14" step="1" />
+                                </div>
+                            </div>
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                                <span id="last-sync-label" class="card-caption tabular-nums" style="margin:0;">Dernière synchro : Jamais</span>
+                                <button id="btn-save-settings" type="button" class="btn btn-primary btn-sm touch-min">Appliquer les repères</button>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+            </main>
+
+            <footer class="app-footer tabular-nums">HomeWise Pro V18 • RDC</footer>
+        </div>
+
+        <nav id="official-bottom-nav" aria-label="Navigation principale HomeWise" class="hidden bottom-nav safe-bottom">
+            <div class="bottom-nav-inner">
+                <button type="button" data-nav-tab="accueil" class="bottom-nav-btn nav-item-btn active touch-min">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z" />
+                    </svg>
+                    <span>Accueil</span>
+                </button>
+                <button type="button" data-nav-tab="carnet" class="bottom-nav-btn nav-item-btn touch-min">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                        <path d="M8 7h8M8 11h6" />
+                    </svg>
+                    <span>Carnet</span>
+                </button>
+                <button type="button" data-nav-tab="rappels" class="bottom-nav-btn nav-item-btn touch-min">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                        <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                    </svg>
+                    <span>Rappels</span>
+                    <span id="nav-reminders-badge" class="hidden nav-badge tabular-nums">0</span>
+                </button>
+                <button type="button" data-nav-tab="compte" class="bottom-nav-btn nav-item-btn touch-min">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                        <circle cx="12" cy="7" r="4" />
+                    </svg>
+                    <span>Compte</span>
+                </button>
+            </div>
+        </nav>
+    </div>
+
+    <!-- Scripts modulaires séparés -->
+    <script src="assets/js/storage.js"></script>
+    <script src="assets/js/self-heal.js"></script>
+    <script src="assets/js/charts.js"></script>
+    <script src="assets/js/ads-update-queue.js"></script>
+    <script src="assets/js/app.js"></script>
+</body>
+
+</html>

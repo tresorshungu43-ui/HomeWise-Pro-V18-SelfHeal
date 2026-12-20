@@ -1,4 +1,4 @@
-const CACHE_NAME = 'homewise-pro-v20-auth-repair';
+const CACHE_NAME = 'homewise-pro-v21-fresh-navigation';
 const ASSETS = [
   './',
   './index.html',
@@ -34,7 +34,17 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request).catch(() => caches.match(request))
+    );
+    return;
+  }
+
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    caches.match(request).then((cached) => cached || fetch(request))
   );
 });

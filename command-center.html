@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Centre de commande propriétaire protégé par authentification MFA." />
+    <meta name="theme-color" content="#10233f" />
+    <title>Centre de commande propriétaire</title>
+    <link rel="stylesheet" href="assets/css/command-center.css" />
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="index.html" aria-label="Retour à l’application">
+            <span class="brand-mark" aria-hidden="true">▦</span>
+            <span class="brand-copy">
+                <strong>Centre de commande</strong>
+                <span>Console propriétaire</span>
+            </span>
+        </a>
+        <div class="topbar-actions">
+            <span id="connection-status" class="prototype-pill"><span aria-hidden="true"></span> AUTHENTIFICATION REQUISE</span>
+            <a class="return-link" href="index.html">Retour à l’application</a>
+            <button id="owner-login" class="return-link" type="button">Connexion sécurisée</button>
+            <button id="owner-logout" class="return-link hidden" type="button">Se déconnecter</button>
+        </div>
+    </header>
+
+    <div class="workspace">
+        <aside class="sidebar" aria-label="Sections du centre de commande">
+            <p class="sidebar-label">ESPACE PROPRIÉTAIRE</p>
+            <nav class="side-nav">
+                <a class="nav-link active" href="#overview"><span aria-hidden="true">▦</span> Vue d’ensemble</a>
+                <a class="nav-link" href="#analytics"><span aria-hidden="true">⌁</span> Analyses</a>
+                <a class="nav-link" href="#accounts"><span aria-hidden="true">♙</span> Comptes</a>
+                <a class="nav-link" href="#activity"><span aria-hidden="true">≡</span> Activité</a>
+                <a class="nav-link" href="#operations"><span aria-hidden="true">◈</span> Opérations</a>
+                <a class="nav-link" href="#security"><span aria-hidden="true">◇</span> Accès & confidentialité</a>
+            </nav>
+            <div class="sidebar-note">
+                <span class="note-icon" aria-hidden="true">i</span>
+                <p>Les données restent masquées jusqu’à la connexion propriétaire sécurisée avec MFA.</p>
+            </div>
+        </aside>
+
+        <main class="main-content">
+            <section id="overview" class="page-heading">
+                <div>
+                    <p class="eyebrow">TABLEAU DE PILOTAGE</p>
+                    <h1>Vue d’ensemble</h1>
+                    <p class="muted">Suivez l’activité et l’état général de la plateforme.</p>
+                </div>
+                <div class="heading-controls">
+                    <label class="sr-only" for="period-filter">Période d’analyse</label>
+                    <select id="period-filter" disabled>
+                        <option>30 derniers jours</option>
+                    </select>
+                    <button id="btn-refresh-data" class="button button-primary" type="button" disabled>Actualiser</button>
+                </div>
+            </section>
+
+            <div id="dashboard-notice" class="prototype-notice" role="status">
+                <span class="notice-symbol" aria-hidden="true">!</span>
+                <p><strong>Accès protégé.</strong> Connectez-vous avec votre compte propriétaire et son code MFA pour consulter les données.</p>
+            </div>
+
+            <section class="metric-grid" aria-label="Indicateurs principaux">
+                <article class="metric-card">
+                    <div class="metric-top"><span>Comptes étudiants</span><span class="metric-icon blue">♙</span></div>
+                    <strong id="metric-accounts" class="metric-value">—</strong>
+                    <span id="metric-accounts-foot" class="metric-foot">Connectez-vous pour charger les données</span>
+                </article>
+                <article class="metric-card">
+                    <div class="metric-top"><span>Transactions</span><span class="metric-icon violet">↕</span></div>
+                    <strong id="metric-entries" class="metric-value">—</strong>
+                    <span class="metric-foot">Toutes les transactions importées</span>
+                </article>
+                <article class="metric-card">
+                    <div class="metric-top"><span>Soldes suivis</span><span class="metric-icon green">◇</span></div>
+                    <strong id="metric-balances" class="metric-value">—</strong>
+                    <span class="metric-foot">Totaux séparés par devise</span>
+                </article>
+                <article class="metric-card">
+                    <div class="metric-top"><span>À synchroniser</span><span class="metric-icon amber">⟳</span></div>
+                    <strong id="metric-pending" class="metric-value">—</strong>
+                    <span class="metric-foot">Opérations en attente</span>
+                </article>
+                <article class="metric-card">
+                    <div class="metric-top"><span>Comptes vérifiés</span><span class="metric-icon red">!</span></div>
+                    <strong id="metric-verified" class="metric-value">—</strong>
+                    <span class="metric-foot">Statut académique vérifié</span>
+                </article>
+            </section>
+
+            <section id="analytics" class="content-section">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">TENDANCES & PERFORMANCE</p>
+                        <h2>Analyses</h2>
+                    </div>
+                    <span id="analysis-status" class="status-badge neutral">Données non chargées</span>
+                </div>
+                <div class="analytics-grid">
+                    <article class="panel">
+                        <div class="panel-heading">
+                            <div><h3>Activité dans le temps</h3><p class="muted">Transactions par jour simulé</p></div>
+                            <button class="icon-button" type="button" aria-label="Options d’activité" disabled>···</button>
+                        </div>
+                        <div id="activity-chart" class="chart-placeholder" role="img" aria-label="Aucune activité enregistrée">
+                            <span class="chart-empty">Aucune donnée à représenter</span>
+                        </div>
+                    </article>
+                    <article class="panel">
+                        <div class="panel-heading">
+                            <div><h3>Répartition des mouvements</h3><p class="muted">Transactions par type</p></div>
+                            <button class="icon-button" type="button" aria-label="Options de répartition" disabled>···</button>
+                        </div>
+                        <div id="type-chart" class="chart-bars distribution-bars" role="img" aria-label="Aucune transaction enregistrée">
+                            <span class="chart-empty">Aucune répartition disponible</span>
+                        </div>
+                    </article>
+                </div>
+            </section>
+
+            <section id="accounts" class="content-section">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">UTILISATEURS & VÉRIFICATION</p>
+                        <h2>Comptes étudiants</h2>
+                    </div>
+                    <div class="section-actions">
+                        <button id="btn-import-local" class="button button-secondary" type="button" disabled>Importer les données de cet appareil</button>
+                        <button id="btn-export-report" class="button button-secondary" type="button" disabled>Exporter la liste</button>
+                    </div>
+                </div>
+                <article class="panel table-panel">
+                    <div class="table-toolbar">
+                        <p id="accounts-caption" class="muted">La recherche portera sur les comptes chargés.</p>
+                        <label class="search-field">
+                            <span aria-hidden="true">⌕</span>
+                            <span class="sr-only">Rechercher dans les comptes chargés</span>
+                            <input id="student-search" type="search" placeholder="Rechercher dans les comptes chargés" disabled />
+                        </label>
+                    </div>
+                    <div class="table-scroll">
+                        <table>
+                            <thead>
+                                <tr><th>Matricule</th><th>Étudiant / contact</th><th>Établissement</th><th>Statut</th><th>Solde</th><th>Transactions</th><th>Mise à jour</th><th>Actions</th></tr>
+                            </thead>
+                            <tbody id="students-table-body">
+                                <tr><td class="empty-table" colspan="8">Connectez-vous pour charger les comptes.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="table-footer">
+                        <span id="accounts-count">0 résultat</span>
+                        <button id="btn-load-more" class="button button-secondary" type="button" disabled>Charger la suite</button>
+                    </div>
+                </article>
+            </section>
+
+            <section id="activity" class="content-section">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">JOURNAL & MOUVEMENTS</p>
+                        <h2>Activité récente</h2>
+                    </div>
+                    <button class="button button-secondary" type="button" disabled>Voir le journal complet</button>
+                </div>
+                <div class="activity-grid">
+                    <article class="panel">
+                        <div class="panel-heading">
+                            <div><h3>Dernières mises à jour cloud</h3><p class="muted">Comptes modifiés ou synchronisés récemment</p></div>
+                        </div>
+                        <div id="recent-sync-list" class="activity-list"><p class="activity-empty">Connectez-vous pour charger les mises à jour.</p></div>
+                    </article>
+                    <article class="panel">
+                        <div class="panel-heading">
+                            <div><h3>File de synchronisation</h3><p class="muted">Opérations qui n’ont pas encore été envoyées</p></div>
+                        </div>
+                        <div id="pending-sync-list" class="activity-list"><p class="activity-empty">Connectez-vous pour consulter la file.</p></div>
+                    </article>
+                </div>
+            </section>
+
+            <section id="operations" class="content-section">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">SANTÉ DE LA PLATEFORME</p>
+                        <h2>Opérations & services</h2>
+                    </div>
+                </div>
+                <div class="operation-grid">
+                    <article class="operation-card">
+                        <span class="operation-icon">API</span>
+                        <div><h3>Service applicatif</h3><p>État du serveur et disponibilité</p></div>
+                        <span id="operation-api-status" class="status-badge neutral">Non connecté</span>
+                    </article>
+                    <article class="operation-card">
+                        <span class="operation-icon">↻</span>
+                        <div><h3>Synchronisation</h3><p>Dernière synchronisation et file d’attente</p></div>
+                        <span id="operation-sync-status" class="status-badge neutral">Non connecté</span>
+                    </article>
+                    <article class="operation-card">
+                        <span class="operation-icon">▣</span>
+                        <div><h3>Sauvegardes</h3><p>État et date du dernier backup</p></div>
+                        <span id="operation-backup-status" class="status-badge neutral">Non vérifié</span>
+                    </article>
+                    <article class="operation-card">
+                        <span class="operation-icon">⚑</span>
+                        <div><h3>Journaux API</h3><p>Requêtes et états HTTP, sans contenu privé</p></div>
+                        <span id="operation-logs-status" class="status-badge neutral">Non connecté</span>
+                    </article>
+                </div>
+            </section>
+
+            <section id="security" class="content-section">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">CONFIDENTIALITÉ & CONTRÔLE</p>
+                        <h2>Accès propriétaire</h2>
+                    </div>
+                </div>
+                <article class="security-panel">
+                    <div class="security-icon" aria-hidden="true">◇</div>
+                    <div class="security-copy">
+                        <span class="status-badge warning">Authentification MFA côté serveur</span>
+                        <h3>Accès propriétaire contrôlé</h3>
+                        <p>La connexion est vérifiée par AWS Cognito avec MFA obligatoire. Les données sont servies par des API protégées; les comptes étudiants doivent utiliser une adresse e-mail vérifiée pour la synchronisation cloud.</p>
+                        <ul>
+                            <li>Connexion propriétaire et gestion des sessions</li>
+                            <li>Contrôle d’accès côté serveur, pas seulement dans l’interface</li>
+                            <li>Journaux API limités aux métadonnées de requête, sans données financières ni jetons</li>
+                        </ul>
+                    </div>
+                    <span id="security-status" class="status-badge neutral">Configuration requise au déploiement</span>
+                </article>
+            </section>
+
+            <footer id="page-footer" class="footer-note">Aucune donnée chargée <span class="signature">HomeWise</span></footer>
+        </main>
+    </div>
+    <dialog id="student-details-dialog" class="details-dialog" aria-labelledby="student-details-title">
+        <div class="dialog-heading">
+            <div><p class="eyebrow">DOSSIER ÉTUDIANT</p><h2 id="student-details-title">Détails</h2></div>
+            <button id="btn-close-details" class="icon-button" type="button" aria-label="Fermer">×</button>
+        </div>
+        <p id="student-details-meta" class="muted"></p>
+        <div class="details-table-wrap">
+            <table>
+                <thead><tr><th>Jour</th><th>Type</th><th>Catégorie</th><th>Motif</th><th>Montant</th><th>Devise</th></tr></thead>
+                <tbody id="student-details-entries"></tbody>
+            </table>
+        </div>
+        <p class="delete-warning">Cette action supprime les données cloud de ce compte, y compris les anciennes versions du fichier. Elle ne modifie pas les données locales de l’application.</p>
+        <div class="dialog-actions">
+            <button id="btn-delete-student-data" class="button button-danger" type="button" disabled>Supprimer les données cloud</button>
+        </div>
+    </dialog>
+    <script src="assets/js/cloud-auth.js"></script>
+    <script src="assets/js/command-center.js"></script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 {
-  "name": "ShunguMoney001 — Gestion financière étudiante",
-  "short_name": "ShunguMoney001",
-  "description": "Application de gestion budgétaire étudiante pour suivre ses dépenses, son épargne et ses échéances.",
+  "name": "HomeWise — Espace Étudiant Pro",
+  "short_name": "HomeWise",
+  "description": "Application budgétaire étudiante avec auto-réparation et diffusion publicitaire pendant les mises à jour",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

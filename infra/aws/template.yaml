@@ -1,0 +1,589 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Private HomeWise command center and consent-based student data API.
+
+Parameters:
+  OwnerEmail:
+    Type: String
+    Description: The single owner identity allowed by the owner API.
+    AllowedPattern: ^[^@\s]+@[^@\s]+\.[^@\s]+$
+    ConstraintDescription: Enter a valid owner email address.
+  AuthDomainPrefix:
+    Type: String
+    Description: Globally unique Cognito hosted UI prefix; the student pool adds -students.
+    MinLength: 4
+    MaxLength: 38
+    AllowedPattern: ^[a-z0-9][a-z0-9-]*[a-z0-9]$
+  LocalDevOrigin:
+    Type: String
+    Default: http://localhost:8765
+    Description: Local development origin. Set to an empty string when unused.
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Timeout: 30
+    MemorySize: 512
+    Environment:
+      Variables:
+        DATA_BUCKET: !Ref PrivateDataBucket
+        DATA_KMS_KEY_ARN: !GetAtt DataEncryptionKey.Arn
+        STUDENTS_TABLE: !Ref StudentsTable
+        OWNER_EMAIL: !Ref OwnerEmail
+
+Conditions:
+  HasLocalDevOrigin: !Not [!Equals [!Ref LocalDevOrigin, '']]
+
+Resources:
+  DataEncryptionKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Encrypts HomeWise account snapshots and index records.
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableAccountAdministration
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: '*'
+
+  PrivateDataBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: true
+            ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt DataEncryptionKey.Arn
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldSnapshotVersions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 90
+      Tags:
+        - Key: DataClassification
+          Value: Confidential
+
+  StudentsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !GetAtt DataEncryptionKey.Arn
+      AttributeDefinitions:
+        - AttributeName: recordId
+          AttributeType: S
+        - AttributeName: allUsers
+          AttributeType: S
+        - AttributeName: updatedAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: recordId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: ByUpdateTime
+          KeySchema:
+            - AttributeName: allUsers
+              KeyType: HASH
+            - AttributeName: updatedAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  OwnerUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub ${AWS::StackName}-owner
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+        InviteMessageTemplate:
+          EmailSubject: Your owner account invitation
+          EmailMessage: 'Your temporary sign-in password is {####}. Sign in to the command center and enroll an authenticator app.'
+      AutoVerifiedAttributes:
+        - email
+      UsernameAttributes:
+        - email
+      MfaConfiguration: ON
+      EnabledMfas:
+        - SOFTWARE_TOKEN_MFA
+      SoftwareTokenMfaConfiguration:
+        Enabled: true
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 14
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+          TemporaryPasswordValidityDays: 1
+      UserPoolAddOns:
+        AdvancedSecurityMode: ENFORCED
+
+  OwnerUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Ref AuthDomainPrefix
+      UserPoolId: !Ref OwnerUserPool
+
+  OwnerUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    DependsOn: CloudFrontDistribution
+    Properties:
+      UserPoolId: !Ref OwnerUserPool
+      ClientName: !Sub ${AWS::StackName}-owner-web
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+        - profile
+      SupportedIdentityProviders:
+        - COGNITO
+      CallbackURLs:
+        - !Sub https://${CloudFrontDistribution.DomainName}/command-center.html
+        - !If
+          - HasLocalDevOrigin
+          - !Sub ${LocalDevOrigin}/command-center.html
+          - !Ref AWS::NoValue
+      LogoutURLs:
+        - !Sub https://${CloudFrontDistribution.DomainName}/command-center.html
+        - !If
+          - HasLocalDevOrigin
+          - !Sub ${LocalDevOrigin}/command-center.html
+          - !Ref AWS::NoValue
+
+  StudentUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub ${AWS::StackName}-students
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      AutoVerifiedAttributes:
+        - email
+      UsernameAttributes:
+        - email
+      MfaConfiguration: OPTIONAL
+      EnabledMfas:
+        - SOFTWARE_TOKEN_MFA
+      SoftwareTokenMfaConfiguration:
+        Enabled: true
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+          TemporaryPasswordValidityDays: 1
+      UserPoolAddOns:
+        AdvancedSecurityMode: ENFORCED
+
+  StudentUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Sub ${AuthDomainPrefix}-students
+      UserPoolId: !Ref StudentUserPool
+
+  StudentUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    DependsOn: CloudFrontDistribution
+    Properties:
+      UserPoolId: !Ref StudentUserPool
+      ClientName: !Sub ${AWS::StackName}-student-web
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+        - profile
+      SupportedIdentityProviders:
+        - COGNITO
+      CallbackURLs:
+        - !Sub https://${CloudFrontDistribution.DomainName}/index.html
+        - !If
+          - HasLocalDevOrigin
+          - !Sub ${LocalDevOrigin}/index.html
+          - !Ref AWS::NoValue
+      LogoutURLs:
+        - !Sub https://${CloudFrontDistribution.DomainName}/index.html
+        - !If
+          - HasLocalDevOrigin
+          - !Sub ${LocalDevOrigin}/index.html
+          - !Ref AWS::NoValue
+
+  OwnerApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../backend/
+      Handler: src/lambda-owner.handler
+      Description: Owner-only read, import, and data-removal API. Verifies the configured owner email.
+      Events:
+        Summary:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PrivateApi
+            Path: /owner/summary
+            Method: GET
+            Auth:
+              Authorizer: OwnerAuthorizer
+        ListStudents:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PrivateApi
+            Path: /owner/students
+            Method: GET
+            Auth:
+              Authorizer: OwnerAuthorizer
+        StudentDetails:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PrivateApi
+            Path: /owner/students/{recordId}
+            Method: GET
+            Auth:
+              Authorizer: OwnerAuthorizer
+        DeleteStudent:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PrivateApi
+            Path: /owner/students/{recordId}
+            Method: DELETE
+            Auth:
+              Authorizer: OwnerAuthorizer
+        ImportLocalData:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PrivateApi
+            Path: /owner/import-local
+            Method: POST
+            Auth:
+              Authorizer: OwnerAuthorizer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt StudentsTable.Arn
+                - !Sub ${StudentsTable.Arn}/index/*
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObjectVersion
+              Resource: !Sub ${PrivateDataBucket.Arn}/accounts/*
+            - Effect: Allow
+              Action:
+                - s3:ListBucketVersions
+              Resource: !GetAtt PrivateDataBucket.Arn
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:Encrypt
+                - kms:GenerateDataKey
+                - kms:DescribeKey
+              Resource: !GetAtt DataEncryptionKey.Arn
+
+  StudentSyncFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../backend/
+      Handler: src/lambda-student.handler
+      Description: Stores one verified student's explicitly consented account snapshot.
+      Events:
+        SyncAccount:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PrivateApi
+            Path: /student/sync
+            Method: POST
+            Auth:
+              Authorizer: StudentAuthorizer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt StudentsTable.Arn
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: !Sub ${PrivateDataBucket.Arn}/accounts/*
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+                - kms:GenerateDataKey
+                - kms:DescribeKey
+              Resource: !GetAtt DataEncryptionKey.Arn
+
+  PrivateApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      DisableExecuteApiEndpoint: false
+      CorsConfiguration:
+        AllowOrigins:
+          - !Sub https://${CloudFrontDistribution.DomainName}
+          - !If
+            - HasLocalDevOrigin
+            - !Ref LocalDevOrigin
+            - !Ref AWS::NoValue
+        AllowHeaders:
+          - authorization
+          - content-type
+        AllowMethods:
+          - GET
+          - POST
+          - DELETE
+          - OPTIONS
+        MaxAge: 300
+      Auth:
+        Authorizers:
+          OwnerAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${OwnerUserPool}
+              audience:
+                - !Ref OwnerUserPoolClient
+          StudentAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${StudentUserPool}
+              audience:
+                - !Ref StudentUserPoolClient
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 40
+        ThrottlingRateLimit: 20
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","routeKey":"$context.routeKey","status":"$context.status","latency":"$context.responseLatency"}'
+
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/http-api/${AWS::StackName}
+      RetentionInDays: 90
+
+  AuthWebAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: !Sub ${AWS::StackName}-auth
+      Scope: REGIONAL
+      DefaultAction:
+        Allow: {}
+      VisibilityConfig:
+        CloudWatchMetricsEnabled: true
+        MetricName: AuthWebAcl
+        SampledRequestsEnabled: false
+      Rules:
+        - Name: CommonThreatProtection
+          Priority: 0
+          OverrideAction:
+            None: {}
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesCommonRuleSet
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            MetricName: CommonThreatProtection
+            SampledRequestsEnabled: false
+        - Name: AuthRateLimit
+          Priority: 1
+          Action:
+            Block: {}
+          Statement:
+            RateBasedStatement:
+              Limit: 300
+              AggregateKeyType: IP
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            MetricName: AuthRateLimit
+            SampledRequestsEnabled: false
+
+  OwnerPoolWebAclAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Properties:
+      WebACLArn: !GetAtt AuthWebAcl.Arn
+      ResourceArn: !GetAtt OwnerUserPool.Arn
+
+  StudentPoolWebAclAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Properties:
+      WebACLArn: !GetAtt AuthWebAcl.Arn
+      ResourceArn: !GetAtt StudentUserPool.Arn
+
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  SiteOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub ${AWS::StackName}-site-oac
+        Description: CloudFront-only access to the private static site bucket.
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  SiteResponseHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub ${AWS::StackName}-security-headers
+        SecurityHeadersConfig:
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: true
+            Preload: true
+            Override: true
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: DENY
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: strict-origin-when-cross-origin
+            Override: true
+          ContentSecurityPolicy:
+            ContentSecurityPolicy: "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self' https://*.amazoncognito.com; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.amazoncognito.com https://*.amazonaws.com; upgrade-insecure-requests"
+            Override: true
+
+  CloudFrontDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub ${AWS::StackName} private static app
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: PrivateSiteBucket
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+        DefaultCacheBehavior:
+          TargetOriginId: PrivateSiteBucket
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods:
+            - GET
+            - HEAD
+            - OPTIONS
+          CachedMethods:
+            - GET
+            - HEAD
+          Compress: true
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          ResponseHeadersPolicyId: !Ref SiteResponseHeadersPolicy
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+      Tags:
+        - Key: Application
+          Value: HomeWise
+
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: CloudFrontReadOnly
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${SiteBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}
+
+Outputs:
+  SiteBucketName:
+    Value: !Ref SiteBucket
+  DistributionId:
+    Value: !Ref CloudFrontDistribution
+  SiteUrl:
+    Value: !Sub https://${CloudFrontDistribution.DomainName}
+  ApiUrl:
+    Value: !Sub https://${PrivateApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+  OwnerEmail:
+    Value: !Ref OwnerEmail
+  OwnerUserPoolId:
+    Value: !Ref OwnerUserPool
+  OwnerUserPoolClientId:
+    Value: !Ref OwnerUserPoolClient
+  OwnerHostedUiBaseUrl:
+    Value: !Sub https://${AuthDomainPrefix}.auth.${AWS::Region}.amazoncognito.com
+  StudentUserPoolId:
+    Value: !Ref StudentUserPool
+  StudentUserPoolClientId:
+    Value: !Ref StudentUserPoolClient
+  StudentHostedUiBaseUrl:
+    Value: !Sub https://${AuthDomainPrefix}-students.auth.${AWS::Region}.amazoncognito.com

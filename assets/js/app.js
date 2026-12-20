@@ -11,7 +11,6 @@
     const AdsUpdate = window.HomeWiseAdsUpdate;
     const SelfHeal = window.HomeWiseSelfHeal;
 
-    const SYNC_ENDPOINT = '/api/v1/sync';
     const CHANNELS = ['M-Pesa', 'Airtel Money', 'Espèces'];
 
     let deferredInstallPrompt = null;
@@ -68,6 +67,7 @@
             isSynced: Boolean(opts.isSynced),
             updatedAt: nowIso,
             lastSyncAt: opts.lastSyncAt || null,
+            cloudSyncConsentAt: opts.cloudSyncConsentAt || null,
             simDay: 1,
             challenge: { streakDays: 0, bestStreak: 0, validatedDays: [], shield7dUnlocked: false },
             settings: {
@@ -202,6 +202,7 @@
     let currentNavTab = 'accueil';
     let currentPortalPane = 0;
     let matelasActionMode = null;
+    let appStateReady = false;
 
     function saveRootState() {
         return Storage.saveToLocalAndIdb(root);
@@ -318,57 +319,66 @@
         });
     }
 
-    async function tryPostBatchToBackend(acc, batchItems) {
-        if (!batchItems.length) return { ok: true, remote: false };
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
-        try {
-            const res = await fetch(SYNC_ENDPOINT, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    studentId: acc.studentId,
-                    matricule: acc.matricule,
-                    operations: batchItems
-                }),
-                signal: controller ? controller.signal : undefined
-            });
-            if (timer) clearTimeout(timer);
-            if (!res.ok) return { ok: false, remote: false };
-            return { ok: true, remote: true };
-        } catch (_) {
-            if (timer) clearTimeout(timer);
-            return { ok: true, remote: false };
-        }
-    }
-
     async function runIdempotentSync() {
         const acc = getActiveAccount();
         if (!root.isOnline) {
             showToast('Mode hors ligne actif : active « En ligne » pour synchroniser.', 'warning');
             return;
         }
-        const pending = acc.syncQueue.slice();
-        let processedCount = 0;
-        for (const item of pending) {
-            if (!acc.syncedKeys.includes(item.syncKey)) {
-                acc.syncedKeys.push(item.syncKey);
-                processedCount++;
-            }
+        if (!acc.cloudSyncConsentAt) {
+            showToast('Autorisez d’abord la synchronisation cloud dans votre profil.', 'warning');
+            return;
         }
-        const backendResult = await tryPostBatchToBackend(acc, pending);
-        acc.syncQueue = [];
-        acc.isSynced = true;
-        acc.updatedAt = new Date().toISOString();
-        acc.lastSyncAt = backendResult.remote ? `Jour ${acc.simDay} • Cloud PG OK` : `Jour ${acc.simDay} • IndexedDB OK`;
+        const CloudAuth = window.HomeWiseCloudAuth;
+        if (!CloudAuth) {
+            showToast('Le module de connexion cloud est indisponible.', 'error');
+            return;
+        }
+        try {
+            const config = await CloudAuth.getConfig();
+            let idToken = await CloudAuth.getIdToken('student');
+            if (!idToken) {
+                await CloudAuth.startLogin('student', { resumeSync: true });
+                return;
+            }
 
-        // Accumulation silencieuse d'une publicité différée lors de la synchronisation
-        const adAcc = AdsUpdate.accumulateSilentAdWhenOnline(root, 'sync_batch');
-        saveRootState();
-        render();
-        showToast(processedCount > 0
-            ? `Synchronisé : ${processedCount} opération(s). Zéro pub affichée (file : ${adAcc.count}/${AdsUpdate.MAX_ADS_CAP}).`
-            : `Compte synchronisé. Zéro pub affichée maintenant (file mise à jour : ${adAcc.count}/${AdsUpdate.MAX_ADS_CAP}).`);
+            const nowIso = new Date().toISOString();
+            const snapshot = JSON.parse(JSON.stringify(acc));
+            for (const field of ['authSalt', 'passwordHash', 'pinHash', 'pinHint']) delete snapshot[field];
+            snapshot.syncQueue = [];
+            snapshot.isSynced = true;
+            snapshot.updatedAt = nowIso;
+            snapshot.lastSyncAt = nowIso;
+            const response = await fetch(`${config.apiBaseUrl}/student/sync`, {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${idToken}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ account: snapshot, consentAccepted: true }),
+                cache: 'no-store',
+                credentials: 'omit'
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.error || 'La synchronisation sécurisée a échoué.');
+
+            for (const item of acc.syncQueue) {
+                if (!acc.syncedKeys.includes(item.syncKey)) acc.syncedKeys.push(item.syncKey);
+            }
+            const processedCount = acc.syncQueue.length;
+            acc.syncQueue = [];
+            acc.isSynced = true;
+            acc.updatedAt = nowIso;
+            acc.lastSyncAt = nowIso;
+            AdsUpdate.accumulateSilentAdWhenOnline(root, 'sync_batch');
+            saveRootState();
+            render();
+            showToast(processedCount > 0
+                ? `Synchronisé en toute sécurité : ${processedCount} opération(s).`
+                : 'Compte synchronisé en toute sécurité.');
+        } catch (error) {
+            showToast(`Synchronisation impossible : ${error.message}`, 'error');
+        }
     }
 
     function convertAmount(amount, fromCurrency, toCurrency, rate) {
@@ -599,8 +609,21 @@
             regPanel.classList.remove('hidden');
             loginPanel.classList.add('hidden');
         }
+        setPasswordResetVisible(false);
         clearRegisterFieldErrors();
         hidePortalFeedback();
+    }
+
+    function setPasswordResetVisible(visible) {
+        const loginForm = document.getElementById('portal-login-form');
+        const resetForm = document.getElementById('portal-password-reset-form');
+        const resetButton = document.getElementById('btn-show-password-reset');
+        const demoSection = document.getElementById('portal-demo-section');
+        if (!loginForm || !resetForm || !resetButton || !demoSection) return;
+        loginForm.classList.toggle('hidden', visible);
+        resetForm.classList.toggle('hidden', !visible);
+        resetButton.classList.toggle('hidden', visible);
+        demoSection.classList.toggle('hidden', visible);
     }
 
     function clearRegisterFieldErrors() {
@@ -618,11 +641,6 @@
     function isValidContact(value) {
         const t = String(value || '').trim();
         return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(t) || /^\+?[\d\s\-().]{6,20}$/.test(t);
-    }
-
-    function normalizeContact(value) {
-        const t = String(value || '').trim();
-        return /^\+?[\d\s\-().]{6,20}$/.test(t) ? t.replace(/[^\d+]/g, '') : t.toLowerCase();
     }
 
     function showPortalFeedback(message, type = 'info') {
@@ -770,6 +788,8 @@
         document.getElementById('acc-matricule').value = acc.matricule;
         document.getElementById('acc-year').value = acc.academicYear;
         document.getElementById('acc-pin').value = '';
+        const cloudConsent = document.getElementById('cloud-sync-consent');
+        if (cloudConsent) cloudConsent.checked = Boolean(acc.cloudSyncConsentAt);
 
         document.getElementById('setting-currency').value = ref;
         document.getElementById('setting-rate').value = rate;
@@ -1060,9 +1080,70 @@
 
         document.getElementById('btn-print-statement').addEventListener('click', () => window.print());
 
-        ['login-pin', 'reg-pin', 'unlock-pin-input', 'acc-pin'].forEach(id => {
+        ['login-pin', 'reg-pin', 'reset-pin', 'unlock-pin-input', 'acc-pin'].forEach(id => {
             const input = document.getElementById(id);
             if (input) input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, '').slice(0, 4); });
+        });
+
+        document.getElementById('btn-show-password-reset').addEventListener('click', () => {
+            document.getElementById('reset-identifier').value = document.getElementById('login-identifier').value.trim();
+            document.getElementById('reset-pin').value = '';
+            document.getElementById('reset-new-password').value = '';
+            document.getElementById('reset-confirm-password').value = '';
+            hidePortalFeedback();
+            setPasswordResetVisible(true);
+        });
+        document.getElementById('btn-cancel-password-reset').addEventListener('click', () => {
+            setPasswordResetVisible(false);
+            hidePortalFeedback();
+        });
+        document.getElementById('portal-password-reset-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            hidePortalFeedback();
+            if (!appStateReady) {
+                showPortalFeedback('Les données du compte chargent encore. Réessayez dans un instant.', 'error');
+                return;
+            }
+
+            const identifierRaw = document.getElementById('reset-identifier').value.trim();
+            const pin = document.getElementById('reset-pin').value.trim();
+            const newPassword = document.getElementById('reset-new-password').value;
+            const confirmPassword = document.getElementById('reset-confirm-password').value;
+            if (!identifierRaw || !/^\d{4}$/.test(pin) || newPassword.length < 4 || newPassword !== confirmPassword) {
+                const message = !identifierRaw
+                    ? 'Saisissez l’identifiant de votre compte.'
+                    : !/^\d{4}$/.test(pin)
+                        ? 'Saisissez le code PIN de 4 chiffres de votre compte.'
+                        : newPassword.length < 4
+                            ? 'Le nouveau mot de passe doit contenir au moins 4 caractères.'
+                            : 'Les deux mots de passe ne correspondent pas.';
+                showPortalFeedback(message, 'error');
+                return;
+            }
+
+            const matchingAccounts = await Storage.findAccountsBySecret(
+                root.accounts,
+                identifierRaw,
+                pin,
+                'pinHash'
+            );
+            if (!matchingAccounts.length) {
+                showPortalFeedback('Identifiant ou code PIN incorrect.', 'error');
+                return;
+            }
+            if (matchingAccounts.length > 1) {
+                showPortalFeedback('Plusieurs comptes correspondent. Utilisez un e-mail, téléphone ou matricule propre à votre compte.', 'error');
+                return;
+            }
+            const account = matchingAccounts[0];
+
+            account.passwordHash = await Storage.hashSecret(newPassword, account.authSalt);
+            saveRootState();
+            document.getElementById('login-identifier').value = identifierRaw;
+            document.getElementById('login-password').value = '';
+            document.getElementById('login-pin').value = '';
+            setPasswordResetVisible(false);
+            showPortalFeedback('Mot de passe réinitialisé. Connectez-vous avec votre nouveau mot de passe.');
         });
 
         document.getElementById('portal-btn-viewport').addEventListener('click', () => {
@@ -1073,9 +1154,12 @@
         document.getElementById('portal-login-form').addEventListener('submit', async (e) => {
             e.preventDefault();
             hidePortalFeedback();
+            if (!appStateReady) {
+                showPortalFeedback('Les données du compte chargent encore. Réessayez dans un instant.', 'error');
+                return;
+            }
             const identifierRaw = (document.getElementById('login-identifier').value || '').trim();
             const identifier = identifierRaw.toLowerCase();
-            const contactNorm = normalizeContact(identifierRaw);
             const password = document.getElementById('login-password').value || '';
             const pin = (document.getElementById('login-pin').value || '').trim();
 
@@ -1086,22 +1170,27 @@
             const accountsList = Object.values(root.accounts || {});
             let matched = null;
             if (identifier) {
-                matched = accountsList.find(a =>
-                    String(a.contact || '').toLowerCase() === identifier ||
-                    (contactNorm && normalizeContact(a.contact || '') === contactNorm) ||
-                    String(a.matricule || '').toLowerCase() === identifier ||
-                    String(a.name || '').toLowerCase() === identifier
-                );
-                if (!matched) {
+                const candidates = Storage.findAccountsByIdentifier(root.accounts, identifierRaw);
+                if (!candidates.length) {
                     showPortalFeedback('Aucun compte trouvé pour cet identifiant.', 'error');
                     return;
                 }
-                const pinOk = pin !== '' && await Storage.verifySecret(pin, matched.authSalt, matched.pinHash);
-                const passOk = password !== '' && await Storage.verifySecret(password, matched.authSalt, matched.passwordHash);
-                if (!pinOk && !passOk) {
+                const pinMatches = pin
+                    ? await Storage.findAccountsBySecret(root.accounts, identifierRaw, pin, 'pinHash')
+                    : [];
+                const passwordMatches = password
+                    ? await Storage.findAccountsBySecret(root.accounts, identifierRaw, password, 'passwordHash')
+                    : [];
+                const authenticatedAccounts = [...new Set([...pinMatches, ...passwordMatches])];
+                if (!authenticatedAccounts.length) {
                     showPortalFeedback('Mot de passe ou code PIN incorrect.', 'error');
                     return;
                 }
+                if (authenticatedAccounts.length > 1) {
+                    showPortalFeedback('Plusieurs comptes correspondent. Utilisez un e-mail, téléphone ou matricule propre à votre compte.', 'error');
+                    return;
+                }
+                matched = authenticatedAccounts[0];
             } else if (pin) {
                 for (const a of accountsList) {
                     if (await Storage.verifySecret(pin, a.authSalt, a.pinHash)) {
@@ -1121,6 +1210,10 @@
             e.preventDefault();
             clearRegisterFieldErrors();
             hidePortalFeedback();
+            if (!appStateReady) {
+                showPortalFeedback('Les données du compte chargent encore. Réessayez dans un instant.', 'error');
+                return;
+            }
 
             const rawName = (document.getElementById('reg-name').value || '').trim();
             const rawContact = (document.getElementById('reg-contact').value || '').trim();
@@ -1337,6 +1430,15 @@
             saveRootState();
             render();
             showToast('Repères appliqués.');
+        });
+
+        document.getElementById('cloud-sync-consent').addEventListener('change', (e) => {
+            const acc = getActiveAccount();
+            acc.cloudSyncConsentAt = e.target.checked ? new Date().toISOString() : null;
+            saveRootState();
+            showToast(e.target.checked
+                ? 'Consentement enregistré. Les données seront envoyées uniquement lorsque vous lancerez la synchronisation.'
+                : 'La synchronisation cloud est désactivée pour ce compte.');
         });
 
         document.getElementById('btn-sync-now').addEventListener('click', runIdempotentSync);
@@ -1591,6 +1693,19 @@
         root = SelfHeal ? SelfHeal.runFullSystemRepair(loaded, createDefaultRootState).repairedRoot : loaded;
         await initDefaultHashesIfNeeded();
         saveRootState();
+        appStateReady = true;
         render();
+        const cloudCallback = new URLSearchParams(window.location.search);
+        if (window.HomeWiseCloudAuth && (cloudCallback.has('code') || cloudCallback.has('error'))) {
+            try {
+                await window.HomeWiseCloudAuth.initialize('student');
+                if (window.HomeWiseCloudAuth.consumePendingSync()) await runIdempotentSync();
+            } catch (error) {
+                showToast(`Connexion cloud impossible : ${error.message}`, 'error');
+            }
+        }
+    }).catch((error) => {
+        console.error('HomeWise account data could not be initialized.', error);
+        showPortalFeedback('Impossible de charger les données du compte. Rechargez la page et réessayez.', 'error');
     });
 })();

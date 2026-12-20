@@ -1,0 +1,11 @@
+{
+  "apiBaseUrl": "",
+  "owner": {
+    "clientId": "",
+    "hostedUiBaseUrl": ""
+  },
+  "student": {
+    "clientId": "",
+    "hostedUiBaseUrl": ""
+  }
+}

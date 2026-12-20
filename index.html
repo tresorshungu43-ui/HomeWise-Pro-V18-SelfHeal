@@ -4,12 +4,12 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="description" content="ShunguMoney001 — Application de gestion budgétaire étudiante pour suivre ses dépenses, son épargne et ses échéances." />
+    <meta name="description" content="HomeWise — Application budgétaire étudiante sans interruption publicitaire (PWA)" />
     <meta name="theme-color" content="#1B365D" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="ShunguMoney001" />
-    <title>ShunguMoney001 — Gestion financière étudiante</title>
+    <meta name="apple-mobile-web-app-title" content="HomeWise" />
+    <title>HomeWise — Espace Étudiant Pro</title>
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="assets/icons/icon-192.svg" />
     <link rel="apple-touch-icon" href="assets/icons/icon-192.svg" />
@@ -19,14 +19,14 @@
 <body>
     <div id="app" class="app-shell compact-mode">
         <!-- PORTAIL DÉDIÉ CONNEXION & INSCRIPTION -->
-        <section id="auth-portal" aria-label="Connexion et inscription ShunguMoney001" class="auth-wrap safe-top safe-bottom">
+        <section id="auth-portal" aria-label="Connexion et inscription HomeWise" class="auth-wrap safe-top safe-bottom">
             <div class="auth-card">
                 <div class="brand-row">
                     <div class="brand-identity">
-                        <div class="brand-mark">SM</div>
+                        <div class="brand-mark">HW</div>
                         <div>
-                            <h1 class="brand-title">ShunguMoney001</h1>
-                            <p class="brand-subtitle">Tes finances étudiantes, en toute clarté</p>
+                            <h1 class="brand-title">HomeWise</h1>
+                            <p class="brand-subtitle">Ton espace étudiant clair et rapide</p>
                         </div>
                     </div>
                     <div style="display:flex; gap:6px;">
@@ -62,7 +62,31 @@
                         <button type="submit" class="btn btn-primary btn-full touch-min">Entrer dans mon espace</button>
                     </form>
 
-                    <div class="demo-section">
+                    <button id="btn-show-password-reset" type="button" class="btn btn-soft btn-sm" style="align-self:center;">Mot de passe oublié ?</button>
+
+                    <form id="portal-password-reset-form" novalidate class="hidden form-stack">
+                        <p class="card-caption" style="margin:0;">Saisissez l’identifiant du compte, son code PIN et un nouveau mot de passe.</p>
+                        <div>
+                            <label for="reset-identifier" class="field-label">Identifiant (e-mail, téléphone, pseudo ou matricule)</label>
+                            <input id="reset-identifier" class="field-input" type="text" autocomplete="username" />
+                        </div>
+                        <div>
+                            <label for="reset-pin" class="field-label">Code PIN du compte (4 chiffres)</label>
+                            <input id="reset-pin" class="field-input tabular-nums" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="current-password" />
+                        </div>
+                        <div>
+                            <label for="reset-new-password" class="field-label">Nouveau mot de passe</label>
+                            <input id="reset-new-password" class="field-input" type="password" autocomplete="new-password" />
+                        </div>
+                        <div>
+                            <label for="reset-confirm-password" class="field-label">Confirmer le nouveau mot de passe</label>
+                            <input id="reset-confirm-password" class="field-input" type="password" autocomplete="new-password" />
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-full touch-min">Réinitialiser le mot de passe</button>
+                        <button id="btn-cancel-password-reset" type="button" class="btn btn-soft btn-full touch-min">Retour à la connexion</button>
+                    </form>
+
+                    <div id="portal-demo-section" class="demo-section">
                         <span class="demo-heading">Comptes de démonstration</span>
                         <div id="portal-quick-accounts" class="form-stack" style="gap:7px;"></div>
                     </div>
@@ -186,7 +210,7 @@
                         <h3 class="card-title" style="font-size:16px;">Mise à jour installée !</h3>
                         <p id="update-done-summary" class="card-caption" style="margin:0; color:var(--text-main);"></p>
                         <button id="btn-finish-update-modal" type="button" class="btn btn-accent btn-full touch-min">
-                            Accéder à ShunguMoney001
+                            Accéder à HomeWise
                         </button>
                     </div>
                 </div>
@@ -196,7 +220,7 @@
             <div id="pin-lock-screen" class="hidden lock-overlay">
                 <div class="lock-card">
                     <div style="text-align:center;">
-                        <div class="brand-mark" style="margin:0 auto 10px;">SM</div>
+                        <div class="brand-mark" style="margin:0 auto 10px;">HW</div>
                         <h2 class="card-title" style="font-size:16px;">Session verrouillée</h2>
                         <p id="lock-account-subtitle" class="card-caption">Saisissez votre code PIN à 4 chiffres</p>
                     </div>
@@ -218,10 +242,10 @@
             <header class="top-bar safe-top">
                 <div class="top-row-main">
                     <div class="brand-identity">
-                        <div class="mini-avatar">SM</div>
+                        <div class="mini-avatar">HW</div>
                         <div style="min-width:0; flex:1;">
                             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                                <strong style="font-size:13.5px; font-weight:800;">ShunguMoney001</strong>
+                                <strong style="font-size:13.5px; font-weight:800;">HomeWise</strong>
                                 <span id="header-account-name" style="font-size:12px; color:var(--text-muted); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:110px;">Étudiant</span>
                                 <span id="header-verify-badge" class="status-pill">Vérifié</span>
                             </div>
@@ -797,6 +821,17 @@
                         </form>
 
                         <div style="padding-top:12px; border-top:1px solid var(--border);" class="form-stack">
+                            <strong style="font-size:12.5px;">Synchronisation cloud sécurisée</strong>
+                            <label class="cloud-consent-row" for="cloud-sync-consent">
+                                <input id="cloud-sync-consent" type="checkbox" />
+                                <span>
+                                    <strong>J’autorise l’envoi de ce compte vers le stockage AWS chiffré.</strong>
+                                    <small>La synchronisation envoie mes coordonnées, soldes, dépenses, rappels et paramètres à l’aide de mon adresse e-mail vérifiée. Le mot de passe local, le PIN et leurs empreintes sont exclus. Décochez pour arrêter les prochains envois; les données déjà transférées restent stockées jusqu’à leur suppression par le propriétaire.</small>
+                                </span>
+                            </label>
+                        </div>
+
+                        <div style="padding-top:12px; border-top:1px solid var(--border);" class="form-stack">
                             <strong style="font-size:12.5px;">Repères monétaires &amp; rythme hebdomadaire</strong>
                             <div class="grid-2 always-two">
                                 <div>
@@ -830,10 +865,10 @@
                 </div>
             </main>
 
-            <footer class="app-footer tabular-nums">ShunguMoney001 • RDC</footer>
+            <footer class="app-footer tabular-nums">HomeWise Pro V18 • RDC</footer>
         </div>
 
-        <nav id="official-bottom-nav" aria-label="Navigation principale ShunguMoney001" class="hidden bottom-nav safe-bottom">
+        <nav id="official-bottom-nav" aria-label="Navigation principale HomeWise" class="hidden bottom-nav safe-bottom">
             <div class="bottom-nav-inner">
                 <button type="button" data-nav-tab="accueil" class="bottom-nav-btn nav-item-btn active touch-min">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -873,6 +908,7 @@
     <script src="assets/js/self-heal.js"></script>
     <script src="assets/js/charts.js"></script>
     <script src="assets/js/ads-update-queue.js"></script>
+    <script src="assets/js/cloud-auth.js"></script>
     <script src="assets/js/app.js"></script>
 </body>
 

@@ -100,7 +100,43 @@
 
     async function verifySecret(secret, salt, expectedHash) {
         if (!secret || !expectedHash) return false;
-        return (await hashSecret(secret, salt || '')) === expectedHash;
+        const payload = `${String(salt || '')}:${String(secret || '')}`;
+        if ((await hashSecret(secret, salt || '')) === expectedHash) return true;
+        return expectedHash.startsWith('fnv1a:') && fallbackHashHex(payload) === expectedHash;
+    }
+
+    function normalizeIdentity(value) {
+        return String(value || '').normalize('NFKC').trim().toLocaleLowerCase('fr-FR');
+    }
+
+    function normalizeContact(value) {
+        const contact = String(value || '').normalize('NFKC').trim();
+        return /^\+?[\d\s\-().]{6,20}$/.test(contact)
+            ? contact.replace(/\D/g, '')
+            : normalizeIdentity(contact);
+    }
+
+    function findAccountsByIdentifier(accounts, identifier) {
+        const identity = normalizeIdentity(identifier);
+        if (!identity) return [];
+        const contact = normalizeContact(identifier);
+        return Object.values(accounts || {}).filter((account) => {
+            const accountContact = normalizeContact(account.contact);
+            return (contact && accountContact === contact)
+                || normalizeIdentity(account.matricule) === identity
+                || normalizeIdentity(account.name) === identity;
+        });
+    }
+
+    async function findAccountsBySecret(accounts, identifier, secret, secretField) {
+        if (secretField !== 'pinHash' && secretField !== 'passwordHash') {
+            throw new TypeError('Unsupported account credential field.');
+        }
+        const matches = [];
+        for (const account of findAccountsByIdentifier(accounts, identifier)) {
+            if (await verifySecret(secret, account.authSalt, account[secretField])) matches.push(account);
+        }
+        return matches;
     }
 
     function saveToLocalAndIdb(rootState) {
@@ -138,6 +174,9 @@
         fallbackHashHex,
         hashSecret,
         verifySecret,
+        normalizeContact,
+        findAccountsByIdentifier,
+        findAccountsBySecret,
         saveToLocalAndIdb,
         loadFromLocalSync,
         loadFromIdbOrLocal

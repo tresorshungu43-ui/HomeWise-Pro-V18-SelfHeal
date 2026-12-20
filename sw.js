@@ -1,4 +1,4 @@
-const CACHE_NAME = 'shungumoney001-v1';
+const CACHE_NAME = 'homewise-pro-v20-auth-repair';
 const ASSETS = [
   './',
   './index.html',
@@ -8,7 +8,11 @@ const ASSETS = [
   './assets/js/self-heal.js',
   './assets/js/charts.js',
   './assets/js/ads-update-queue.js',
+  './assets/js/cloud-auth.js',
   './assets/js/app.js',
+  './command-center.html',
+  './assets/css/command-center.css',
+  './assets/js/command-center.js',
   './assets/icons/icon-192.svg',
   './assets/icons/icon-512.svg'
 ];

@@ -9,6 +9,50 @@
     const IDB_NAME = 'HomeWiseStorageDB';
     const IDB_VERSION = 1;
     const IDB_STORE = 'state';
+    const RELEASE_RESET_KEY = 'homewise.release-reset';
+    let releaseResetPromise = Promise.resolve();
+
+    function resetForRelease(version) {
+        if (typeof version !== 'string' || !version.trim()) {
+            return Promise.reject(new TypeError('A reset release version is required.'));
+        }
+
+        try {
+            if (global.localStorage.getItem(RELEASE_RESET_KEY) === version) {
+                releaseResetPromise = Promise.resolve();
+                return releaseResetPromise;
+            }
+            [global.localStorage, global.sessionStorage].forEach((storage) => {
+                for (let index = storage.length - 1; index >= 0; index--) {
+                    const key = storage.key(index);
+                    if (key && key.toLowerCase().startsWith('homewise')) storage.removeItem(key);
+                }
+            });
+        } catch (error) {
+            releaseResetPromise = Promise.reject(error);
+            return releaseResetPromise;
+        }
+
+        releaseResetPromise = new Promise((resolve, reject) => {
+            const complete = () => {
+                try {
+                    global.localStorage.setItem(RELEASE_RESET_KEY, version);
+                    resolve();
+                } catch (error) {
+                    reject(error);
+                }
+            };
+            if (!global.indexedDB) {
+                complete();
+                return;
+            }
+            const request = global.indexedDB.deleteDatabase(IDB_NAME);
+            request.onsuccess = complete;
+            request.onerror = () => reject(request.error || new Error('HomeWise local database reset failed.'));
+            request.onblocked = () => reject(new Error('Close other HomeWise tabs, then reload to finish the reset.'));
+        });
+        return releaseResetPromise;
+    }
 
     function openIdb() {
         return new Promise((resolve, reject) => {
@@ -100,7 +144,42 @@
 
     async function verifySecret(secret, salt, expectedHash) {
         if (!secret || !expectedHash) return false;
-        return (await hashSecret(secret, salt || '')) === expectedHash;
+        const payload = `${String(salt || '')}:${String(secret || '')}`;
+        if ((await hashSecret(secret, salt || '')) === expectedHash) return true;
+        return expectedHash.startsWith('fnv1a:') && fallbackHashHex(payload) === expectedHash;
+    }
+
+    function normalizeContact(value) {
+        const contact = String(value || '').normalize('NFKC').trim();
+        return /^\+?[\d\s\-().]{6,20}$/.test(contact)
+            ? contact.replace(/\D/g, '')
+            : contact.toLocaleLowerCase('fr-FR');
+    }
+
+    function normalizeIdentity(value) {
+        return String(value || '').normalize('NFKC').trim().toLocaleLowerCase('fr-FR');
+    }
+
+    function findAccountsByIdentifier(accounts, identifier) {
+        const identity = normalizeIdentity(identifier);
+        if (!identity) return [];
+        const contact = normalizeContact(identifier);
+        return Object.values(accounts || {}).filter((account) =>
+            (contact && normalizeContact(account.contact) === contact)
+            || normalizeIdentity(account.matricule) === identity
+            || normalizeIdentity(account.name) === identity
+        );
+    }
+
+    async function findAccountsBySecret(accounts, identifier, secret, secretField) {
+        if (secretField !== 'pinHash' && secretField !== 'passwordHash') {
+            throw new TypeError('Unsupported account credential field.');
+        }
+        const matches = [];
+        for (const account of findAccountsByIdentifier(accounts, identifier)) {
+            if (await verifySecret(secret, account.authSalt, account[secretField])) matches.push(account);
+        }
+        return matches;
     }
 
     function saveToLocalAndIdb(rootState) {
@@ -123,6 +202,7 @@
     }
 
     async function loadFromIdbOrLocal(fallbackFactory, normalizer) {
+        await releaseResetPromise;
         const fallback = fallbackFactory();
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
@@ -141,11 +221,15 @@
 
     global.HomeWiseStorage = {
         STORAGE_KEY,
+        resetForRelease,
         generateUuid,
         generateSalt,
         fallbackHashHex,
         hashSecret,
         verifySecret,
+        normalizeContact,
+        findAccountsByIdentifier,
+        findAccountsBySecret,
         saveToLocalAndIdb,
         loadFromLocalSync,
         loadFromIdbOrLocal

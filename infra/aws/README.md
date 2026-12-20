@@ -45,6 +45,10 @@ After deployment, create exactly one owner in the **Owner user pool** shown by t
 
 Changing the student consent checkbox stops future uploads but does not automatically delete an existing cloud copy. Students should contact the owner to request deletion. S3 noncurrent versions otherwise expire after 90 days. Review applicable privacy notices and obtain each student's informed consent before enabling cloud sync for real users.
 
+## One-time local data reset
+
+The current HomeWise release clears HomeWise-prefixed local/session storage and the `HomeWiseStorageDB` IndexedDB database once per browser origin. It runs when the app or command center is opened after the release; devices that never reopen the site cannot be cleared remotely. This reset is destructive and must not be repeated without a separate user-approved data migration/reset.
+
 ## Current limitation
 
 The source repository contains no deployed AWS account or AWS CLI/SAM installation. This adds the infrastructure and integration code only. No cloud resources have been created and no real app data has been transmitted by this change. Deploy to a test stack and verify owner MFA, student email matching, import size limits, account deletion, and disaster recovery before production use.

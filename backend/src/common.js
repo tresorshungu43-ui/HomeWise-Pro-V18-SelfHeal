@@ -4,14 +4,28 @@ const crypto = require('node:crypto');
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_ACCOUNTS_PER_IMPORT = 500;
-const SENSITIVE_FIELDS = new Set(['authSalt', 'passwordHash', 'pinHash', 'pinHint']);
+const SENSITIVE_FIELDS = new Set([
+    'authSalt',
+    'password',
+    'passwordHash',
+    'pin',
+    'pinHash',
+    'pinHint',
+    'authToken',
+    'accessToken',
+    'refreshToken',
+    'idToken'
+]);
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function removeSecrets(value) {
     if (Array.isArray(value)) return value.map(removeSecrets);
     if (!value || typeof value !== 'object') return typeof value === 'number' && !Number.isFinite(value) ? null : value;
     const result = {};
     for (const [key, child] of Object.entries(value)) {
-        if (!SENSITIVE_FIELDS.has(key)) result[key] = removeSecrets(child);
+        if (!SENSITIVE_FIELDS.has(key) && !UNSAFE_OBJECT_KEYS.has(key)) {
+            result[key] = removeSecrets(child);
+        }
     }
     return result;
 }

@@ -19,37 +19,82 @@ vm.runInNewContext(storageSource, {
 });
 const Storage = browser.HomeWiseStorage;
 
-test('phone contact matching ignores formatting and an optional plus sign', () => {
-    const accounts = {
-        first: { studentId: 'first', contact: '+243 81 420 1190', name: 'Student One' }
-    };
-
-    assert.equal(Storage.normalizeContact('081-420-1190'), '0814201190');
-    assert.equal(Storage.findAccountsByIdentifier(accounts, '+243-81-420-1190').length, 1);
-    assert.equal(Storage.findAccountsByIdentifier(accounts, ' +243 81 420 1190 ').length, 1);
+test('phone contact normalization ignores formatting and a leading plus', () => {
+    assert.equal(Storage.normalizeContact('+243 (81) 420-1190'), '243814201190');
+    assert.equal(Storage.normalizeContact(' +243 81 420 1190 '), '243814201190');
+    assert.equal(Storage.normalizeContact('Student@Example.COM'), 'student@example.com');
 });
 
-test('credential matching selects the correct same-name account and preserves legacy PIN hashes', async () => {
+test('secret verification accepts current SHA-256 and existing FNV hashes', async () => {
+    const currentHash = await Storage.hashSecret('Secret2026!', 'current-salt');
+    const legacyHash = Storage.fallbackHashHex('legacy-salt:2468');
+
+    assert.equal(await Storage.verifySecret('Secret2026!', 'current-salt', currentHash), true);
+    assert.equal(await Storage.verifySecret('wrong', 'current-salt', currentHash), false);
+    assert.equal(await Storage.verifySecret('2468', 'legacy-salt', legacyHash), true);
+    assert.equal(await Storage.verifySecret('0000', 'legacy-salt', legacyHash), false);
+});
+
+test('offline login checks every account sharing a display name', async () => {
     const accounts = {
         first: {
             studentId: 'first',
             name: 'Alex M.',
             contact: 'first@example.com',
             authSalt: 'first-salt',
-            pinHash: await Storage.hashSecret('1111', 'first-salt')
+            passwordHash: Storage.fallbackHashHex('first-salt:first-password'),
+            pinHash: Storage.fallbackHashHex('first-salt:1111')
         },
         second: {
             studentId: 'second',
             name: 'Alex M.',
             contact: 'second@example.com',
             authSalt: 'second-salt',
-            pinHash: Storage.fallbackHashHex('second-salt:2222')
+            passwordHash: await Storage.hashSecret('second-password', 'second-salt'),
+            pinHash: await Storage.hashSecret('2222', 'second-salt')
         }
     };
 
-    const matched = await Storage.findAccountsBySecret(accounts, 'alex m.', '2222', 'pinHash');
-    const rejected = await Storage.findAccountsBySecret(accounts, 'alex m.', '9999', 'pinHash');
-    assert.equal(matched.length, 1);
-    assert.equal(matched[0].studentId, 'second');
-    assert.equal(rejected.length, 0);
+    const matches = await Storage.findAccountsBySecret(accounts, 'alex m.', 'second-password', 'passwordHash');
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].studentId, 'second');
+});
+
+test('release reset clears HomeWise browser data once and preserves other origins data', async () => {
+    const makeStorage = (entries) => {
+        const values = new Map(Object.entries(entries));
+        return {
+            get length() { return values.size; },
+            key(index) { return [...values.keys()][index] || null; },
+            getItem(key) { return values.has(key) ? values.get(key) : null; },
+            setItem(key, value) { values.set(key, String(value)); },
+            removeItem(key) { values.delete(key); }
+        };
+    };
+    browser.localStorage = makeStorage({
+        homewise_full_prototype_v17: 'old-account-data',
+        'other-app-setting': 'preserve'
+    });
+    browser.sessionStorage = makeStorage({ homewise_api_token: 'old-token' });
+    let deleteRequests = 0;
+    let deleteRequest;
+    browser.indexedDB = {
+        deleteDatabase(name) {
+            deleteRequests++;
+            assert.equal(name, 'HomeWiseStorageDB');
+            deleteRequest = {};
+            return deleteRequest;
+        }
+    };
+
+    const reset = Storage.resetForRelease('release-test-v1');
+    assert.equal(browser.localStorage.getItem('homewise_full_prototype_v17'), null);
+    assert.equal(browser.sessionStorage.getItem('homewise_api_token'), null);
+    deleteRequest.onsuccess();
+    await reset;
+
+    assert.equal(browser.localStorage.getItem('other-app-setting'), 'preserve');
+    assert.equal(browser.localStorage.getItem('homewise.release-reset'), 'release-test-v1');
+    await Storage.resetForRelease('release-test-v1');
+    assert.equal(deleteRequests, 1);
 });

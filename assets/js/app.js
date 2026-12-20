@@ -69,19 +69,18 @@
 
     function getAuthToken() {
         try {
-            return sessionStorage.getItem(AUTH_TOKEN_KEY) || root.authToken || '';
+            return sessionStorage.getItem(AUTH_TOKEN_KEY) || '';
         } catch (_) {
-            return root.authToken || '';
+            return '';
         }
     }
 
     function setAuthToken(token) {
-        root.authToken = token || null;
+        delete root.authToken;
         try {
             if (token) sessionStorage.setItem(AUTH_TOKEN_KEY, token);
             else sessionStorage.removeItem(AUTH_TOKEN_KEY);
         } catch (_) {}
-        saveRootState();
     }
 
     async function postApi(path, body, authRequired = false) {
@@ -246,7 +245,6 @@
             isOnline: typeof parsed.isOnline === 'boolean' ? parsed.isOnline : fallback.isOnline,
             isAuthenticated: typeof parsed.isAuthenticated === 'boolean' ? parsed.isAuthenticated : false,
             isLocked: Boolean(parsed.isLocked),
-            authToken: typeof parsed.authToken === 'string' ? parsed.authToken : null,
             viewportMode: parsed.viewportMode === 'fullscreen' ? 'fullscreen' : 'compact',
             theme: parsed.theme === 'dark' ? 'dark' : 'light',
             activeAccountId: parsed.accounts[parsed.activeAccountId] ? parsed.activeAccountId : fallback.activeAccountId,
@@ -258,6 +256,7 @@
         return normalized;
     }
 
+    Storage.resetForRelease('homewise-fresh-start-2026-12-20');
     let root = Storage.loadFromLocalSync(createDefaultRootState, normalizeRootObject);
     if (SelfHeal) {
         root = SelfHeal.runFullSystemRepair(root, createDefaultRootState).repairedRoot;
@@ -820,8 +819,7 @@
     }
 
     function normalizeContact(value) {
-        const t = String(value || '').trim();
-        return /^\+?[\d\s\-().]{6,20}$/.test(t) ? t.replace(/[^\d+]/g, '') : t.toLowerCase();
+        return Storage.normalizeContact(value);
     }
 
     function showPortalFeedback(message, type = 'info') {
@@ -1354,15 +1352,23 @@
                 showPortalFeedback('Saisissez votre e-mail, téléphone ou matricule avant la demande.', 'error');
                 return;
             }
-            const result = await postApi('/api/v1/password-reset/request', { contact });
-            if (!result.ok) {
-                showPortalFeedback(result.data.error || 'Demande impossible.', 'error');
-                return;
-            }
-            showPortalFeedback('Si le compte existe et que les services sont disponibles, les instructions seront envoyées.', 'success');
-            if (result.data.resetToken) {
-                passwordResetToken = result.data.resetToken;
-                document.getElementById('password-reset-panel').classList.remove('hidden');
+            try {
+                const result = await postApi('/api/v1/password-reset/request', { contact });
+                if (!result.ok) {
+                    showPortalFeedback(result.status === 404
+                        ? 'Le service de récupération n’est pas déployé sur ce site. Vos identifiants n’ont pas été modifiés.'
+                        : result.data.error || 'Demande impossible.', 'error');
+                    return;
+                }
+                showPortalFeedback('Si le compte existe et que les services sont disponibles, les instructions seront envoyées.', 'success');
+                if (result.data.resetToken) {
+                    passwordResetToken = result.data.resetToken;
+                    document.getElementById('password-reset-panel').classList.remove('hidden');
+                }
+            } catch (error) {
+                showPortalFeedback(error.name === 'AbortError'
+                    ? 'Le service de récupération ne répond pas. Réessayez plus tard.'
+                    : 'Le service de récupération est inaccessible. Vos identifiants n’ont pas été modifiés.', 'error');
             }
         });
         document.getElementById('password-reset-panel').addEventListener('submit', async (event) => {
@@ -1381,17 +1387,25 @@
                 showPortalFeedback('Le PIN doit contenir 4 chiffres.', 'error');
                 return;
             }
-            const confirm = await postApi('/api/v1/password-reset/confirm', {
-                token: passwordResetToken,
-                password,
-                pin
-            });
-            if (confirm.ok) {
-                passwordResetToken = '';
-                document.getElementById('password-reset-panel').classList.add('hidden');
-                showPortalFeedback('Mot de passe réinitialisé. Vous pouvez vous connecter.', 'success');
-            } else {
-                showPortalFeedback(confirm.data.error || 'Réinitialisation impossible.', 'error');
+            try {
+                const confirm = await postApi('/api/v1/password-reset/confirm', {
+                    token: passwordResetToken,
+                    password,
+                    pin
+                });
+                if (confirm.ok) {
+                    passwordResetToken = '';
+                    document.getElementById('password-reset-panel').classList.add('hidden');
+                    showPortalFeedback('Mot de passe réinitialisé. Vous pouvez vous connecter.', 'success');
+                } else {
+                    showPortalFeedback(confirm.status === 404
+                        ? 'Le service de récupération n’est pas déployé sur ce site. Le mot de passe n’a pas été modifié.'
+                        : confirm.data.error || 'Réinitialisation impossible.', 'error');
+                }
+            } catch (error) {
+                showPortalFeedback(error.name === 'AbortError'
+                    ? 'Le service de récupération ne répond pas. Réessayez plus tard.'
+                    : 'Le service de récupération est inaccessible. Le mot de passe n’a pas été modifié.', 'error');
             }
         });
         document.getElementById('portal-tab-login').addEventListener('click', () => setPortalPane(0));
@@ -1518,7 +1532,6 @@
             hidePortalFeedback();
             const identifierRaw = (document.getElementById('login-identifier').value || '').trim();
             const identifier = identifierRaw.toLowerCase();
-            const contactNorm = normalizeContact(identifierRaw);
             const password = document.getElementById('login-password').value || '';
             const pin = (document.getElementById('login-pin').value || '').trim();
 
@@ -1596,22 +1609,26 @@
             const accountsList = Object.values(root.accounts || {});
             let matched = null;
             if (identifier) {
-                matched = accountsList.find(a =>
-                    String(a.contact || '').toLowerCase() === identifier ||
-                    (contactNorm && normalizeContact(a.contact || '') === contactNorm) ||
-                    String(a.matricule || '').toLowerCase() === identifier ||
-                    String(a.name || '').toLowerCase() === identifier
-                );
-                if (!matched) {
+                const candidates = Storage.findAccountsByIdentifier(root.accounts, identifierRaw);
+                if (!candidates.length) {
                     showPortalFeedback('Serveur indisponible : aucun compte hors ligne trouvé sur cet appareil.', 'error');
                     return;
                 }
-                const passOk = await Storage.verifySecret(password, matched.authSalt, matched.passwordHash);
-                const pinOk = await Storage.verifySecret(pin, matched.authSalt, matched.pinHash);
-                if (!passOk || !pinOk) {
+                const authenticatedAccounts = [];
+                for (const account of candidates) {
+                    const passOk = await Storage.verifySecret(password, account.authSalt, account.passwordHash);
+                    const pinOk = await Storage.verifySecret(pin, account.authSalt, account.pinHash);
+                    if (passOk && pinOk) authenticatedAccounts.push(account);
+                }
+                if (!authenticatedAccounts.length) {
                     showPortalFeedback('Identifiant, mot de passe ou PIN incorrect.', 'error');
                     return;
                 }
+                if (authenticatedAccounts.length > 1) {
+                    showPortalFeedback('Plusieurs comptes correspondent. Utilisez un e-mail, téléphone ou matricule unique.', 'error');
+                    return;
+                }
+                matched = authenticatedAccounts[0];
             }
             enterOfficialWorkspace(matched, `Bienvenue ${matched.name}.`);
         });
@@ -1623,7 +1640,7 @@
 
             const rawName = (document.getElementById('reg-name').value || '').trim();
             const rawContact = (document.getElementById('reg-contact').value || '').trim();
-            const rawPassword = (document.getElementById('reg-password').value || '').trim();
+            const rawPassword = document.getElementById('reg-password').value || '';
             const rawPin = (document.getElementById('reg-pin').value || '').trim();
             const rawUniversity = (document.getElementById('reg-university').value || '').trim();
             const rawLevel = (document.getElementById('reg-level').value || '').trim() || 'Promotion en cours';
@@ -2177,5 +2194,10 @@
         root = SelfHeal ? SelfHeal.runFullSystemRepair(loaded, createDefaultRootState).repairedRoot : loaded;
         saveRootState();
         render();
+    }).catch((error) => {
+        console.error('[HomeWise] Fresh-start reset failed:', error);
+        document.querySelectorAll('#portal-login-form input, #portal-login-form button, #portal-register-form input, #portal-register-form button')
+            .forEach((control) => { control.disabled = true; });
+        showPortalFeedback('La remise à zéro n’a pas pu se terminer. Fermez les autres onglets HomeWise puis rechargez.', 'error');
     });
 })();

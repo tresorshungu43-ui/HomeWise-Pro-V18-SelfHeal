@@ -2,6 +2,7 @@
     'use strict';
 
     const Auth = window.HomeWiseCloudAuth;
+    const Storage = window.HomeWiseStorage;
     const LOCAL_STORAGE_KEY = 'homewise_full_prototype_v17';
     const PAGE_SIZE = 100;
     let config;
@@ -9,6 +10,7 @@
     let loadedCount = 0;
     let students = [];
     let selectedRecordId = null;
+    let resetReady = false;
 
     const byId = (id) => document.getElementById(id);
     const notice = byId('dashboard-notice');
@@ -480,6 +482,10 @@
     }
 
     byId('owner-login').addEventListener('click', async () => {
+        if (!resetReady) {
+            setNotice('La remise à zéro locale doit se terminer avant la connexion.', 'error');
+            return;
+        }
         try {
             await Auth.startLogin('owner');
         } catch (error) {
@@ -521,7 +527,13 @@
     byId('btn-close-details').addEventListener('click', () => byId('student-details-dialog').close());
 
     clearPrivateData();
-    Auth.initialize('owner')
+    byId('owner-login').disabled = true;
+    Storage.resetForRelease('homewise-fresh-start-2026-12-20')
+        .then(() => {
+            resetReady = true;
+            byId('owner-login').disabled = false;
+            return Auth.initialize('owner');
+        })
         .then(async () => {
             config = await Auth.getConfig();
             const token = await Auth.getIdToken('owner');
@@ -533,6 +545,9 @@
             await refresh();
         })
         .catch((error) => {
-            setNotice(`${error.message} Déployez le backend AWS et runtime-config.json pour activer le centre.`, 'error');
+            setNotice(resetReady
+                ? `${error.message} Déployez le backend AWS et runtime-config.json pour activer le centre.`
+                : `${error.message} Fermez les autres onglets HomeWise puis rechargez pour terminer la remise à zéro.`,
+            'error');
         });
 })();

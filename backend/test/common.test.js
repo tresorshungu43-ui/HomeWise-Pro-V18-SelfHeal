@@ -13,7 +13,10 @@ test('sanitization removes local passwords, PINs, and salts before cloud storage
         passwordHash: 'private-password-hash',
         pinHash: 'private-pin-hash',
         pinHint: '1234',
-        preferences: { pinHint: 'nested-secret' },
+        password: 'raw-password',
+        pin: 'raw-pin',
+        authToken: 'private-auth-token',
+        preferences: JSON.parse('{"pinHint":"nested-secret","__proto__":{"polluted":true}}'),
         channelBalances: { cash: Infinity }
     });
 
@@ -21,7 +24,12 @@ test('sanitization removes local passwords, PINs, and salts before cloud storage
     assert.equal(account.passwordHash, undefined);
     assert.equal(account.pinHash, undefined);
     assert.equal(account.pinHint, undefined);
+    assert.equal(account.password, undefined);
+    assert.equal(account.pin, undefined);
+    assert.equal(account.authToken, undefined);
     assert.equal(account.preferences.pinHint, undefined);
+    assert.equal(Object.getPrototypeOf(account.preferences), Object.prototype);
+    assert.equal(Object.prototype.polluted, undefined);
     assert.equal(account.channelBalances.cash, null);
     assert.equal(account.studentId, 'student-1');
 });

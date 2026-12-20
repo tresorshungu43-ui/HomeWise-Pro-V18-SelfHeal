@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Centre de commande — HomeWise</title>
+    <link rel="stylesheet" href="./assets/css/styles.css">
+</head>
+<body>
+    <main style="max-width:760px; margin:24px auto; padding:16px;">
+        <section class="app-card">
+            <h1 class="card-title">Centre de commande</h1>
+            <p class="card-caption">Validation des demandes d’abonnement Pro</p>
+            <form id="admin-auth-form" class="form-stack">
+                <label for="admin-key" class="field-label">Clé administrateur</label>
+                <input id="admin-key" class="field-input" type="password" autocomplete="current-password" required>
+                <button class="btn btn-primary touch-min" type="submit">Charger les demandes en attente</button>
+            </form>
+            <p id="admin-message" class="card-caption" role="status"></p>
+            <div id="admin-requests" class="form-stack"></div>
+        </section>
+    </main>
+    <script src="./assets/js/admin.js" defer></script>
+</body>
+</html>

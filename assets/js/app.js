@@ -1,19 +1,40 @@
 /* ==========================================================================
    HOMEWISE — CONTRÔLEUR PRINCIPAL (assets/js/app.js)
-   Intègre la file de publicités accumulées hors-écran + Mise à Jour Obligatoire
+   Gestion de l'interface, des données locales et de la synchronisation
    ========================================================================== */
+/* global window, document, navigator, fetch, AbortController, localStorage,
+   sessionStorage, setTimeout, clearTimeout, indexedDB, crypto, TextEncoder,
+   Blob, URL, FileReader, Notification */
 
 (function () {
     'use strict';
 
     const Storage = window.HomeWiseStorage;
     const Charts = window.HomeWiseCharts;
-    const AdsUpdate = window.HomeWiseAdsUpdate;
     const SelfHeal = window.HomeWiseSelfHeal;
 
+    const SYNC_ENDPOINT = '/api/v1/sync';
     const CHANNELS = ['M-Pesa', 'Airtel Money', 'Espèces'];
+    const AUTH_TOKEN_KEY = 'homewise_api_token';
+    const JC_CONFIG = Object.freeze({
+        name: 'JC',
+        fullName: 'Assistante budgétaire Jécolia',
+        description: 'Analyse locale du budget, des achats et des échéances',
+        primeOnly: true,
+        requiredStatus: 'Prime',
+        upgradeTab: 'compte',
+        launcherLabel: 'Demander à JC',
+        unavailableMessage: 'JC est réservée aux comptes Prime.',
+        suggestions: [
+            { label: 'Puis-je acheter ?', question: 'Puis-je acheter quelque chose aujourd’hui ?' },
+            { label: 'Analyser mon rythme', question: 'Analyse mon rythme budgétaire' },
+            { label: 'Mes échéances', question: 'Quelles sont mes prochaines échéances ?' }
+        ]
+    });
 
     let deferredInstallPrompt = null;
+    let passwordResetToken = '';
+    let verifiedPrimeAccountId = null;
     window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
         deferredInstallPrompt = e;
@@ -27,6 +48,75 @@
             return;
         }
         showToast('Menu navigateur (⋮ ou Partager) → « Installer l’application » ou « Ajouter à l’écran d’accueil ».');
+    }
+
+    async function enableBudgetNotifications() {
+        if (!('Notification' in window)) {
+            showToast('Notifications non prises en charge par ce navigateur.', 'warning');
+            return;
+        }
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') {
+            showToast('Notifications refusées.', 'warning');
+            return;
+        }
+        new Notification('HomeWise', {
+            body: 'Rappels budgétaires actifs.',
+            icon: './assets/icons/icon-192.svg'
+        });
+        showToast('Rappels budgétaires activés.');
+    }
+
+    function getAuthToken() {
+        try {
+            return sessionStorage.getItem(AUTH_TOKEN_KEY) || root.authToken || '';
+        } catch (_) {
+            return root.authToken || '';
+        }
+    }
+
+    function setAuthToken(token) {
+        root.authToken = token || null;
+        try {
+            if (token) sessionStorage.setItem(AUTH_TOKEN_KEY, token);
+            else sessionStorage.removeItem(AUTH_TOKEN_KEY);
+        } catch (_) {}
+        saveRootState();
+    }
+
+    async function postApi(path, body, authRequired = false) {
+        const headers = { 'Content-Type': 'application/json' };
+        const token = getAuthToken();
+        if (authRequired && token) headers.Authorization = `Bearer ${token}`;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5000);
+        try {
+            const response = await fetch(path, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify(body),
+                signal: controller.signal
+            });
+            let data = {};
+            try {
+                data = await response.json();
+            } catch (_) {}
+            return { ok: response.ok, status: response.status, data };
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+
+    async function getApi(path, authRequired = false) {
+        const headers = {};
+        const token = getAuthToken();
+        if (authRequired && token) headers.Authorization = `Bearer ${token}`;
+        const response = await fetch(path, { headers });
+        let data = {};
+        try {
+            data = await response.json();
+        } catch (_) {}
+        return { ok: response.ok, status: response.status, data };
     }
 
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
@@ -46,8 +136,10 @@
         const initialReserve = Number(opts.matelasBalance ?? 0) || 0;
         const studentId = opts.studentId || opts.accountId || Storage.generateUuid();
         const authSalt = opts.authSalt || Storage.generateSalt();
-        const rawPin = String(opts.pin || '1234').slice(0, 4);
-        const rawPass = opts.password || rawPin;
+        const rawPin = String(opts.pin || (Number.parseInt(Storage.generateSalt().slice(0, 8), 16) % 10000))
+            .padStart(4, '0')
+            .slice(0, 4);
+        const rawPass = opts.password || Storage.generateUuid();
         const nowIso = opts.updatedAt || new Date().toISOString();
 
         return {
@@ -58,7 +150,6 @@
             authSalt,
             passwordHash: opts.passwordHash || Storage.fallbackHashHex(`${authSalt}:${rawPass}`),
             pinHash: opts.pinHash || Storage.fallbackHashHex(`${authSalt}:${rawPin}`),
-            pinHint: opts.pinHint || rawPin,
             university: opts.university || 'Université de Kinshasa (UNIKIN)',
             level: opts.level || 'L2 Sciences',
             matricule: opts.matricule || ('ETU-2026-' + Math.floor(15000 + Math.random() * 84999)),
@@ -67,7 +158,6 @@
             isSynced: Boolean(opts.isSynced),
             updatedAt: nowIso,
             lastSyncAt: opts.lastSyncAt || null,
-            cloudSyncConsentAt: opts.cloudSyncConsentAt || null,
             simDay: 1,
             challenge: { streakDays: 0, bestStreak: 0, validatedDays: [], shield7dUnlocked: false },
             settings: {
@@ -107,6 +197,9 @@
             },
             entries: [],
             reminders: [],
+            collections: [],
+            isPro: Boolean(opts.isPro),
+            proRequestStatus: opts.proRequestStatus || null,
             syncQueue: [],
             syncedKeys: []
         };
@@ -116,7 +209,6 @@
         if (!acc.authSalt) acc.authSalt = Storage.generateSalt();
         if (rawPin) {
             acc.pinHash = await Storage.hashSecret(rawPin, acc.authSalt);
-            acc.pinHint = String(rawPin).slice(0, 4);
         }
         if (rawPassword) {
             acc.passwordHash = await Storage.hashSecret(rawPassword, acc.authSalt);
@@ -124,57 +216,27 @@
     }
 
     function createDefaultRootState() {
-        const acc1 = createAccountData({
-            studentId: 'stu-15001',
-            name: 'Grâce K.',
-            contact: '+243 81 420 1190',
-            password: 'homewise2026',
-            pin: '1234',
-            university: 'UNIKIN — Faculté des Sciences',
-            level: 'L2 Informatique',
-            matricule: 'UNIK-2026-15001',
-            academicYear: '2026-2027',
-            verificationStatus: 'verifie',
-            isSynced: true,
-            lastSyncAt: 'Jour 1 • 08:00',
-            mpesaBalance: 20,
-            matelasBalance: 15,
-            matelasTarget: 20
-        });
-
-        const acc2 = createAccountData({
-            studentId: 'stu-15002',
-            name: 'Patrick M.',
-            contact: 'patrick.m@etudiant-rdc.cd',
-            password: 'homewise2026',
-            pin: '5678',
-            university: 'ISC Kinshasa',
-            level: 'Bac 3 Finance',
-            matricule: 'ISC-2026-15002',
-            academicYear: '2026-2027',
+        const initialAccount = createAccountData({
+            studentId: Storage.generateUuid(),
+            name: 'Profil local',
+            contact: '',
+            password: Storage.generateUuid(),
             verificationStatus: 'en_attente',
-            isSynced: false,
-            currency: 'CDF',
-            rate: 2800,
-            mpesaBalance: 42000,
-            cashBalance: 15000,
-            matelasBalance: 28000,
-            matelasTarget: 56000
+            isSynced: false
         });
 
         const state = {
             isOnline: false,
             isAuthenticated: false,
             isLocked: false,
+            authToken: null,
             viewportMode: 'compact',
             theme: 'light',
-            activeAccountId: acc1.studentId,
+            activeAccountId: initialAccount.studentId,
             accounts: {
-                [acc1.studentId]: acc1,
-                [acc2.studentId]: acc2
+                [initialAccount.studentId]: initialAccount
             }
         };
-        AdsUpdate.ensureAdQueueState(state);
         return state;
     }
 
@@ -184,13 +246,15 @@
             isOnline: typeof parsed.isOnline === 'boolean' ? parsed.isOnline : fallback.isOnline,
             isAuthenticated: typeof parsed.isAuthenticated === 'boolean' ? parsed.isAuthenticated : false,
             isLocked: Boolean(parsed.isLocked),
+            authToken: typeof parsed.authToken === 'string' ? parsed.authToken : null,
             viewportMode: parsed.viewportMode === 'fullscreen' ? 'fullscreen' : 'compact',
             theme: parsed.theme === 'dark' ? 'dark' : 'light',
             activeAccountId: parsed.accounts[parsed.activeAccountId] ? parsed.activeAccountId : fallback.activeAccountId,
             accounts: parsed.accounts,
-            adSystem: parsed.adSystem || null
         };
-        AdsUpdate.ensureAdQueueState(normalized);
+        for (const account of Object.values(normalized.accounts)) {
+            if (account && typeof account === 'object') delete account.pinHint;
+        }
         return normalized;
     }
 
@@ -202,31 +266,18 @@
     let currentNavTab = 'accueil';
     let currentPortalPane = 0;
     let matelasActionMode = null;
-    let appStateReady = false;
 
     function saveRootState() {
         return Storage.saveToLocalAndIdb(root);
     }
 
-    async function initDefaultHashesIfNeeded() {
-        const defaults = {
-            'stu-15001': { pin: '1234', pass: 'homewise2026' },
-            'stu-15002': { pin: '5678', pass: 'homewise2026' }
-        };
-        let updated = false;
-        for (const [id, creds] of Object.entries(defaults)) {
-            const acc = root.accounts[id];
-            if (acc && (!acc.pinHash || !acc.passwordHash)) {
-                await hydrateAccountHashes(acc, creds.pin, creds.pass);
-                updated = true;
-            }
-        }
-        if (updated) saveRootState();
-    }
-
     function applyTheme(themeName) {
         const mode = themeName === 'dark' ? 'dark' : 'light';
         document.documentElement.setAttribute('data-theme', mode);
+        document.querySelector('meta[name="theme-color"]')?.setAttribute(
+            'content',
+            mode === 'dark' ? '#090D16' : '#123A63'
+        );
         root.theme = mode;
         const btnTheme = document.getElementById('btn-toggle-theme');
         if (btnTheme) btnTheme.textContent = mode === 'dark' ? 'Clair' : 'Sombre';
@@ -319,66 +370,109 @@
         });
     }
 
+    async function tryPostBatchToBackend(acc, batchItems) {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
+        try {
+            const res = await fetch(SYNC_ENDPOINT, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {})
+                },
+                body: JSON.stringify({
+                    studentId: acc.studentId,
+                    matricule: acc.matricule,
+                    operations: batchItems,
+                    snapshot: acc,
+                    baseUpdatedAt: acc.remoteSnapshotUpdatedAt || null
+                }),
+                signal: controller ? controller.signal : undefined
+            });
+            if (timer) clearTimeout(timer);
+            let data = {};
+            try { data = await res.json(); } catch (_) {}
+            if (!res.ok) return { ok: false, remote: false, reason: `http_${res.status}`, status: res.status, data };
+            acc.remoteSnapshotUpdatedAt = data.updatedAt || data.snapshotUpdatedAt || new Date().toISOString();
+            return { ok: true, remote: true, data };
+        } catch (_) {
+            if (timer) clearTimeout(timer);
+            return { ok: false, remote: false, reason: 'network_or_api_unavailable' };
+        }
+    }
+
     async function runIdempotentSync() {
         const acc = getActiveAccount();
         if (!root.isOnline) {
             showToast('Mode hors ligne actif : active « En ligne » pour synchroniser.', 'warning');
             return;
         }
-        if (!acc.cloudSyncConsentAt) {
-            showToast('Autorisez d’abord la synchronisation cloud dans votre profil.', 'warning');
-            return;
-        }
-        const CloudAuth = window.HomeWiseCloudAuth;
-        if (!CloudAuth) {
-            showToast('Le module de connexion cloud est indisponible.', 'error');
-            return;
-        }
-        try {
-            const config = await CloudAuth.getConfig();
-            let idToken = await CloudAuth.getIdToken('student');
-            if (!idToken) {
-                await CloudAuth.startLogin('student', { resumeSync: true });
-                return;
+        const pending = acc.syncQueue.slice();
+        let processedCount = 0;
+        for (const item of pending) {
+            if (!acc.syncedKeys.includes(item.syncKey)) {
+                processedCount++;
             }
-
-            const nowIso = new Date().toISOString();
-            const snapshot = JSON.parse(JSON.stringify(acc));
-            for (const field of ['authSalt', 'passwordHash', 'pinHash', 'pinHint']) delete snapshot[field];
-            snapshot.syncQueue = [];
-            snapshot.isSynced = true;
-            snapshot.updatedAt = nowIso;
-            snapshot.lastSyncAt = nowIso;
-            const response = await fetch(`${config.apiBaseUrl}/student/sync`, {
-                method: 'POST',
-                headers: {
-                    Authorization: `Bearer ${idToken}`,
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ account: snapshot, consentAccepted: true }),
-                cache: 'no-store',
-                credentials: 'omit'
-            });
-            const result = await response.json().catch(() => ({}));
-            if (!response.ok) throw new Error(result.error || 'La synchronisation sécurisée a échoué.');
-
-            for (const item of acc.syncQueue) {
-                if (!acc.syncedKeys.includes(item.syncKey)) acc.syncedKeys.push(item.syncKey);
-            }
-            const processedCount = acc.syncQueue.length;
-            acc.syncQueue = [];
-            acc.isSynced = true;
-            acc.updatedAt = nowIso;
-            acc.lastSyncAt = nowIso;
-            AdsUpdate.accumulateSilentAdWhenOnline(root, 'sync_batch');
+        }
+        const backendResult = await tryPostBatchToBackend(acc, pending);
+        if (!backendResult.ok) {
+            acc.isSynced = false;
             saveRootState();
             render();
-            showToast(processedCount > 0
-                ? `Synchronisé en toute sécurité : ${processedCount} opération(s).`
-                : 'Compte synchronisé en toute sécurité.');
-        } catch (error) {
-            showToast(`Synchronisation impossible : ${error.message}`, 'error');
+            if (backendResult.status === 409 && backendResult.data?.snapshot) {
+                await restoreCloudAccount(
+                    acc,
+                    backendResult.data.snapshot,
+                    null,
+                    null,
+                    backendResult.data.updatedAt
+                );
+                render();
+                showToast('Conflit detecte : version distante chargee pour votre verification.', 'warning');
+                return;
+            }
+            showToast('Synchronisation impossible : les opérations restent dans la file pour une nouvelle tentative.', 'warning');
+            return;
         }
+        for (const item of pending) {
+            if (!acc.syncedKeys.includes(item.syncKey)) acc.syncedKeys.push(item.syncKey);
+        }
+        acc.syncQueue = [];
+        acc.isSynced = true;
+        acc.updatedAt = new Date().toISOString();
+        acc.lastSyncAt = backendResult.remote ? `Jour ${acc.simDay} • Cloud PG OK` : `Jour ${acc.simDay} • IndexedDB OK`;
+
+        saveRootState();
+        render();
+        showToast(processedCount > 0
+            ? `Synchronisé : ${processedCount} opération(s) confirmée(s).`
+            : 'Compte synchronisé.');
+    }
+
+    async function restoreCloudAccount(acc, snapshot, password, pin, updatedAt) {
+        if (!snapshot || typeof snapshot !== 'object') return false;
+        const preserved = {
+            authSalt: acc.authSalt,
+            passwordHash: acc.passwordHash,
+            pinHash: acc.pinHash,
+            syncQueue: acc.syncQueue,
+            syncedKeys: acc.syncedKeys,
+            isPro: Boolean(acc.isPro),
+            proRequestStatus: acc.proRequestStatus
+        };
+        Object.assign(acc, snapshot);
+        Object.assign(acc, preserved);
+        acc.studentId = remoteUserId(acc, snapshot);
+        acc.accountId = acc.studentId;
+        acc.isSynced = true;
+        acc.remoteSnapshotUpdatedAt = updatedAt || acc.remoteSnapshotUpdatedAt || null;
+        await hydrateAccountHashes(acc, pin || null, password);
+        saveRootState();
+        return true;
+    }
+
+    function remoteUserId(acc, snapshot) {
+        return snapshot.studentId || snapshot.accountId || acc.studentId;
     }
 
     function convertAmount(amount, fromCurrency, toCurrency, rate) {
@@ -396,6 +490,101 @@
             return val.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $';
         }
         return Math.round(val).toLocaleString('fr-FR') + ' FC';
+    }
+
+    function canUseJc(acc) {
+        return !JC_CONFIG.primeOnly || Boolean(
+            root.isAuthenticated &&
+            getAuthToken() &&
+            verifiedPrimeAccountId === acc?.studentId
+        );
+    }
+
+    function configureJcInterface(acc) {
+        const available = canUseJc(acc);
+        const launcher = document.getElementById('jc-assistant-launcher');
+        const navJc = document.querySelector('[data-nav-tab="jc"]');
+        const panel = document.getElementById('jc-assistant-panel');
+
+        if (launcher) {
+            launcher.classList.toggle('hidden', root.isAuthenticated ? false : true);
+            launcher.querySelector('span:last-child').textContent = available
+                ? JC_CONFIG.launcherLabel
+                : 'JC — Réservée Prime';
+            launcher.setAttribute('aria-disabled', available ? 'false' : 'true');
+        }
+        if (navJc) {
+            navJc.classList.toggle('jc-disabled', !available);
+            navJc.setAttribute('aria-disabled', available ? 'false' : 'true');
+            navJc.querySelector('span:last-child').textContent = available ? JC_CONFIG.name : 'JC · Prime';
+        }
+        if (!available && panel) panel.classList.add('hidden');
+    }
+
+    function addJcMessage(message, sender = 'assistant') {
+        const messages = document.getElementById('jc-assistant-messages');
+        if (!messages) return;
+        const item = document.createElement('div');
+        item.className = `jc-message jc-message--${sender}`;
+        item.textContent = String(message || '');
+        messages.appendChild(item);
+        messages.scrollTop = messages.scrollHeight;
+    }
+
+    function answerJcQuestion(question) {
+        const acc = getActiveAccount();
+        const rhythm = computeRhythm(acc);
+        const ref = acc.settings.currency;
+        const text = String(question || '').trim().toLowerCase();
+        let answer = '';
+
+        if (text.includes('acheter') || text.includes('achat') || text.includes('dépens')) {
+            if (rhythm.available <= 0.009) {
+                answer = `Pour l'instant, JC vous conseille de ne pas acheter : votre solde courant est épuisé. Protégez d'abord le matelas et les échéances à venir.`;
+            } else {
+                const daily = rhythm.available / rhythm.daysLeft;
+                answer = `Oui, seulement si l'achat reste compatible avec votre limite quotidienne de ${formatMoney(daily, ref)}. Vous disposez actuellement de ${formatMoney(rhythm.available, ref)} pour ${rhythm.daysLeft} jour${rhythm.daysLeft > 1 ? 's' : ''}.`;
+            }
+        } else if (text.includes('rythme') || text.includes('budget') || text.includes('analyse')) {
+            answer = `Votre rythme est ${rhythm.label.toLowerCase()}. Vous avez dépensé ${formatMoney(rhythm.spent, ref)} sur un repère de ${formatMoney(rhythm.anchor, ref)}. Il reste ${formatMoney(rhythm.available, ref)} et ${rhythm.daysLeft} jour${rhythm.daysLeft > 1 ? 's' : ''}.`;
+        } else if (text.includes('échéance') || text.includes('rappel') || text.includes('prochain')) {
+            const reminders = (acc.reminders || []).filter((item) => item.etat !== 'termine').sort((a, b) => (a.dueDay || 0) - (b.dueDay || 0)).slice(0, 3);
+            if (!reminders.length) {
+                answer = 'Vous n’avez aucune échéance active pour le moment. Vous pouvez en ajouter une depuis le carnet.';
+            } else {
+                answer = 'Vos prochaines échéances sont : ' + reminders.map((item) =>
+                    `${item.title} dans ${Math.max(0, (item.dueDay || acc.simDay) - acc.simDay)} jour${Math.max(0, (item.dueDay || acc.simDay) - acc.simDay) > 1 ? 's' : ''}`
+                ).join(', ') + '.';
+            }
+        } else if (text.includes('matelas') || text.includes('réserve')) {
+            const reserve = acc.matelas?.balance || 0;
+            answer = `Votre matelas protège actuellement ${formatMoney(reserve, ref)}. JC vous recommande de ne puiser dedans qu’après avoir confirmé qu’il s’agit d’un imprévu réel.`;
+        } else if (text.includes('bonjour') || text.includes('merci') || text.includes('nom')) {
+            answer = 'Je suis JC, l’assistante budgétaire Jécolia de HomeWise. Je peux analyser votre rythme, vos échéances et votre capacité d’achat.';
+        } else {
+            answer = `Je suis JC. Selon votre situation actuelle, votre solde disponible est ${formatMoney(rhythm.available, ref)} et votre rythme est ${rhythm.label.toLowerCase()}. Pour une réponse précise, demandez-moi si vous pouvez acheter, analyser votre rythme ou consulter vos échéances.`;
+        }
+        addJcMessage(answer, 'assistant');
+    }
+
+    function toggleJcAssistant(forceOpen) {
+        const panel = document.getElementById('jc-assistant-panel');
+        const launcher = document.getElementById('jc-assistant-launcher');
+        if (!panel || !launcher) return;
+        if (!canUseJc(getActiveAccount())) {
+            showToast(JC_CONFIG.unavailableMessage, 'warning');
+            setBottomNavTab(JC_CONFIG.upgradeTab);
+            return;
+        }
+        const open = typeof forceOpen === 'boolean'
+            ? forceOpen
+            : panel.classList.contains('hidden');
+        panel.classList.toggle('hidden', !open);
+        launcher.setAttribute('aria-expanded', open ? 'true' : 'false');
+        launcher.classList.toggle('hidden', open);
+        if (open) {
+            setTimeout(() => document.getElementById('jc-assistant-input')?.focus(), 80);
+        }
     }
 
     function computeWeeklyAvailableExcludedMatelas(acc) {
@@ -609,21 +798,8 @@
             regPanel.classList.remove('hidden');
             loginPanel.classList.add('hidden');
         }
-        setPasswordResetVisible(false);
         clearRegisterFieldErrors();
         hidePortalFeedback();
-    }
-
-    function setPasswordResetVisible(visible) {
-        const loginForm = document.getElementById('portal-login-form');
-        const resetForm = document.getElementById('portal-password-reset-form');
-        const resetButton = document.getElementById('btn-show-password-reset');
-        const demoSection = document.getElementById('portal-demo-section');
-        if (!loginForm || !resetForm || !resetButton || !demoSection) return;
-        loginForm.classList.toggle('hidden', visible);
-        resetForm.classList.toggle('hidden', !visible);
-        resetButton.classList.toggle('hidden', visible);
-        demoSection.classList.toggle('hidden', visible);
     }
 
     function clearRegisterFieldErrors() {
@@ -641,6 +817,11 @@
     function isValidContact(value) {
         const t = String(value || '').trim();
         return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(t) || /^\+?[\d\s\-().]{6,20}$/.test(t);
+    }
+
+    function normalizeContact(value) {
+        const t = String(value || '').trim();
+        return /^\+?[\d\s\-().]{6,20}$/.test(t) ? t.replace(/[^\d+]/g, '') : t.toLowerCase();
     }
 
     function showPortalFeedback(message, type = 'info') {
@@ -662,79 +843,38 @@
         root.activeAccountId = acc.studentId;
         root.isAuthenticated = true;
         root.isLocked = false;
+        if (getAuthToken() && navigator.onLine !== false) root.isOnline = true;
         saveRootState();
         document.getElementById('auth-portal').classList.add('hidden');
         document.getElementById('official-workspace').classList.remove('hidden');
         document.getElementById('official-bottom-nav').classList.remove('hidden');
+        document.getElementById('jc-assistant-launcher')?.classList.remove('hidden');
         setBottomNavTab('accueil');
         render();
         if (welcomeMessage) showToast(welcomeMessage);
+        if (getAuthToken() && root.isOnline) {
+            setTimeout(() => { runIdempotentSync(); }, 300);
+        }
     }
 
     function logoutToPortal() {
         root.isAuthenticated = false;
         root.isLocked = false;
+        verifiedPrimeAccountId = null;
+        setAuthToken(null);
         saveRootState();
         document.getElementById('toast-banner').classList.add('hidden');
         document.getElementById('official-workspace').classList.add('hidden');
         document.getElementById('official-bottom-nav').classList.add('hidden');
+        document.getElementById('jc-assistant-launcher')?.classList.add('hidden');
+        document.getElementById('jc-assistant-panel')?.classList.add('hidden');
         document.getElementById('auth-portal').classList.remove('hidden');
-        renderPortalQuickAccounts();
         setPortalPane(0);
-    }
-
-    function renderPortalQuickAccounts() {
-        const box = document.getElementById('portal-quick-accounts');
-        if (!box) return;
-        box.innerHTML = '';
-        for (const a of Object.values(root.accounts)) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'demo-account-btn touch-min';
-            btn.innerHTML = `
-                <span style="min-width:0;">
-                    <strong style="font-size:12.5px; font-weight:700; display:block;">${escapeHtml(a.name)} • ${escapeHtml(a.matricule)}</strong>
-                    <span style="font-size:11px; color:var(--text-muted); display:block;">${escapeHtml(a.university)}</span>
-                </span>
-                <span class="pin-chip tabular-nums">PIN ${escapeHtml(a.pinHint || '••••')}</span>
-            `;
-            btn.addEventListener('click', () => enterOfficialWorkspace(a, `Connecté à ${a.name}.`));
-            box.appendChild(btn);
-        }
-    }
-
-    function renderMandatoryUpdateModal() {
-        const sys = AdsUpdate.ensureAdQueueState(root);
-        const modal = document.getElementById('mandatory-update-modal');
-        if (!modal) return;
-
-        // Afficher les statistiques du moteur de publicités accumulées dans l'onglet Compte
-        const verEl = document.getElementById('app-installed-version-label');
-        const queueEl = document.getElementById('ads-queued-count-label');
-        const delivEl = document.getElementById('ads-delivered-total-label');
-        if (verEl) verEl.textContent = `v${sys.installedVersion}`;
-        if (queueEl) queueEl.textContent = `${sys.queuedAds.length} / ${AdsUpdate.MAX_ADS_CAP} en réserve`;
-        if (delivEl) delivEl.textContent = `${sys.totalAdsDelivered} diffusée(s) lors des mises à jour`;
-
-        if (!sys.updateMandatory) {
-            modal.classList.add('hidden');
-            return;
-        }
-
-        modal.classList.remove('hidden');
-        const verTargetEl = document.getElementById('update-target-version');
-        const notesEl = document.getElementById('update-release-notes');
-        const countBadgeEl = document.getElementById('update-queued-ads-badge');
-
-        if (verTargetEl) verTargetEl.textContent = `Mise à jour obligatoire v${sys.requiredVersion}`;
-        if (notesEl) notesEl.textContent = sys.releaseNotes;
-        if (countBadgeEl) {
-            countBadgeEl.textContent = `${sys.queuedAds.length} annonce(s) accumulée(s) prête(s)`;
-        }
     }
 
     function render() {
         const acc = getActiveAccount();
+        configureJcInterface(acc);
         const ref = acc.settings.currency;
         const rate = Math.max(100, Number(acc.settings.rate) || 2800);
         const otherCurrency = ref === 'USD' ? 'CDF' : 'USD';
@@ -745,7 +885,6 @@
             document.getElementById('auth-portal').classList.remove('hidden');
             document.getElementById('official-workspace').classList.add('hidden');
             document.getElementById('official-bottom-nav').classList.add('hidden');
-            renderPortalQuickAccounts();
             setPortalPane(currentPortalPane);
             setViewportMode(root.viewportMode || 'compact');
             return;
@@ -782,19 +921,26 @@
         }
 
         document.getElementById('drawer-verify-status').textContent = formatStatusLabel(acc.verificationStatus);
+        document.getElementById('pro-status-badge').textContent = acc.isPro
+            ? (verifiedPrimeAccountId === acc.studentId ? 'Prime vérifié' : 'Vérification requise')
+            : 'Gratuit';
+        document.getElementById('pro-request-status').textContent = acc.proRequestStatus === 'pending'
+            ? 'Demande de paiement en attente de vérification.'
+            : acc.proRequestStatus === 'rejected'
+                ? 'Dernière demande refusée. Vérifie la référence avant de la soumettre à nouveau.'
+                : '';
         document.getElementById('acc-name').value = acc.name;
         document.getElementById('acc-contact').value = acc.contact;
         document.getElementById('acc-university').value = acc.university;
         document.getElementById('acc-matricule').value = acc.matricule;
         document.getElementById('acc-year').value = acc.academicYear;
         document.getElementById('acc-pin').value = '';
-        const cloudConsent = document.getElementById('cloud-sync-consent');
-        if (cloudConsent) cloudConsent.checked = Boolean(acc.cloudSyncConsentAt);
 
         document.getElementById('setting-currency').value = ref;
         document.getElementById('setting-rate').value = rate;
         document.getElementById('setting-threshold').value = Math.round((Number(acc.settings.rhythmThreshold) || 0.8) * 100);
         document.getElementById('setting-week-days').value = Number(acc.settings.weekDaysRemaining) || 6;
+        document.getElementById('collection-currency').value = ref;
 
         document.getElementById('entry-currency').value = ref;
         document.getElementById('upcoming-currency').value = ref;
@@ -865,6 +1011,7 @@
         renderReminders(acc);
         renderAlerts(alerts);
         renderHistory(acc);
+        renderCollections(acc);
                 if (SelfHeal) {
             const rep = SelfHeal.getLastHealthReport();
             const statusEl = document.getElementById('system-health-badge');
@@ -877,7 +1024,6 @@
             }
         }
 
-        renderMandatoryUpdateModal();
     }
 
     function renderReminders(acc) {
@@ -963,6 +1109,119 @@
             `;
             list.appendChild(row);
         }
+    }
+
+    function renderCollections(acc) {
+        const container = document.getElementById('collections-list');
+        if (!container) return;
+        container.replaceChildren();
+        const collections = Array.isArray(acc.collections) ? acc.collections : [];
+        if (!collections.length) {
+            container.innerHTML = '<p class="card-caption" style="font-style:italic;">Aucune collecte enregistrée.</p>';
+            return;
+        }
+        for (const collection of collections.slice().reverse()) {
+            const card = document.createElement('section');
+            card.className = 'soft-panel';
+            const paidCount = collection.payers.filter(payer => payer.paidAt).length;
+            const heading = document.createElement('div');
+            heading.innerHTML = `<strong>${escapeHtml(collection.name)}</strong><p class="card-caption">${formatMoney(collection.amount, collection.currency)} par personne · ${paidCount}/${collection.payers.length} payé(s)</p>`;
+            card.appendChild(heading);
+            for (const payer of collection.payers) {
+                const row = document.createElement('div');
+                row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px;';
+                const details = document.createElement('span');
+                details.textContent = `${payer.name} · ${payer.paidAt ? 'Payé' : 'En attente'}`;
+                const action = document.createElement('button');
+                action.type = 'button';
+                action.className = payer.paidAt ? 'btn btn-soft btn-sm' : 'btn btn-primary btn-sm';
+                action.dataset.action = payer.paidAt ? 'resend-collection-receipt' : 'confirm-collection-payment';
+                action.dataset.collectionId = collection.id;
+                action.dataset.payerId = payer.id;
+                action.textContent = payer.paidAt ? 'Reçu' : 'Valider & envoyer reçu PDF';
+                row.append(details, action);
+                card.appendChild(row);
+            }
+            container.appendChild(card);
+        }
+    }
+
+    function createCollectionReceipt(collection, payer) {
+        const receipt = document.getElementById('collection-receipt');
+        receipt.replaceChildren();
+        receipt.classList.remove('hidden');
+        const receiptNumber = `${collection.id.slice(0, 8).toUpperCase()}-${payer.id.slice(0, 6).toUpperCase()}`;
+        const message = `Bonjour ${payer.name}, voici le reçu PDF pour ${collection.name}.`;
+        const phone = normalizeWhatsappPhone(payer.phone);
+        const whatsappUrl = phone
+            ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}`
+            : `https://wa.me/?text=${encodeURIComponent(message)}`;
+        const heading = document.createElement('h2');
+        heading.className = 'card-title';
+        heading.textContent = 'Reçu de cotisation';
+        const details = document.createElement('div');
+        details.className = 'form-stack';
+        details.innerHTML = `<p>Référence : ${receiptNumber}</p><p><strong>Collecte :</strong> ${escapeHtml(collection.name)}</p><p><strong>Payeur :</strong> ${escapeHtml(payer.name)}</p><p><strong>Montant reçu :</strong> ${formatMoney(collection.amount, collection.currency)}</p><p><strong>Date :</strong> ${new Date(payer.paidAt).toLocaleString('fr-FR')}</p><p>Enregistré par ${escapeHtml(getActiveAccount().name)}.</p>`;
+        const actions = document.createElement('div');
+        actions.className = 'receipt-actions';
+        const printButton = document.createElement('button');
+        printButton.type = 'button';
+        printButton.className = 'btn btn-primary btn-sm';
+        printButton.textContent = 'Imprimer / Enregistrer PDF';
+        printButton.addEventListener('click', () => {
+            document.body.classList.add('receipt-printing');
+            window.print();
+            document.body.classList.remove('receipt-printing');
+        });
+        const whatsappLink = document.createElement('a');
+        whatsappLink.className = 'btn btn-soft btn-sm';
+        whatsappLink.href = whatsappUrl;
+        whatsappLink.target = '_blank';
+        whatsappLink.rel = 'noopener noreferrer';
+        whatsappLink.textContent = 'Ouvrir WhatsApp';
+        const instruction = document.createElement('p');
+        instruction.className = 'card-caption';
+        instruction.textContent = 'Enregistre le PDF, puis joins-le dans la conversation WhatsApp.';
+        actions.append(printButton, whatsappLink, instruction);
+        receipt.append(heading, details, actions);
+        receipt.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function normalizeWhatsappPhone(value) {
+        let digits = String(value || '').replace(/\D/g, '');
+        if (digits.startsWith('0')) digits = `243${digits.slice(1)}`;
+        return digits.length >= 8 && digits.length <= 15 ? digits : '';
+    }
+
+    function createParentSnapshot(acc) {
+        const rhythm = computeRhythm(acc);
+        return {
+            student: acc.name,
+            university: acc.university,
+            academicYear: acc.academicYear,
+            currency: acc.settings.currency,
+            generatedAt: new Date().toISOString(),
+            weeklyAvailable: rhythm.available,
+            spent: rhythm.spent,
+            daysLeft: rhythm.daysLeft,
+            rhythmStatus: rhythm.label,
+            recentEntries: acc.entries.slice(-8).reverse().map(entry => ({
+                date: entry.date || entry.createdAt || '',
+                label: entry.motif || entry.category || entry.type || 'Mouvement',
+                amount: Number(entry.amount) || 0,
+                currency: entry.currency || acc.settings.currency
+            }))
+        };
+    }
+
+    function printStatement() {
+        window.print();
+    }
+
+    function shareStatementViaWhatsApp() {
+        const url = 'https://wa.me/?text=' + encodeURIComponent('Bonjour, je vous partage mon relevé HomeWise. Je joins le PDF après son enregistrement.');
+        window.open(url, '_blank', 'noopener');
+        printStatement();
     }
 
     function deleteEntryAndRecalculate(entryId) {
@@ -1070,6 +1329,71 @@
     function bindEvents() {
         document.getElementById('portal-btn-install').addEventListener('click', triggerPwaInstall);
         document.getElementById('btn-install-pwa').addEventListener('click', triggerPwaInstall);
+        document.getElementById('btn-enable-notifications').addEventListener('click', enableBudgetNotifications);
+        document.getElementById('jc-assistant-launcher')?.addEventListener('click', () => toggleJcAssistant(true));
+        document.getElementById('jc-assistant-close')?.addEventListener('click', () => toggleJcAssistant(false));
+        document.getElementById('jc-assistant-form')?.addEventListener('submit', (event) => {
+            event.preventDefault();
+            const input = document.getElementById('jc-assistant-input');
+            const question = input?.value.trim();
+            if (!question) return;
+            addJcMessage(question, 'user');
+            input.value = '';
+            answerJcQuestion(question);
+        });
+        document.querySelectorAll('.jc-quick').forEach((button) => {
+            button.addEventListener('click', () => {
+                const question = button.dataset.jcQuestion || button.textContent.trim();
+                addJcMessage(question, 'user');
+                answerJcQuestion(question);
+            });
+        });
+        document.getElementById('btn-forgot-password').addEventListener('click', async () => {
+            const contact = (document.getElementById('login-identifier').value || '').trim();
+            if (!contact) {
+                showPortalFeedback('Saisissez votre e-mail, téléphone ou matricule avant la demande.', 'error');
+                return;
+            }
+            const result = await postApi('/api/v1/password-reset/request', { contact });
+            if (!result.ok) {
+                showPortalFeedback(result.data.error || 'Demande impossible.', 'error');
+                return;
+            }
+            showPortalFeedback('Si le compte existe et que les services sont disponibles, les instructions seront envoyées.', 'success');
+            if (result.data.resetToken) {
+                passwordResetToken = result.data.resetToken;
+                document.getElementById('password-reset-panel').classList.remove('hidden');
+            }
+        });
+        document.getElementById('password-reset-panel').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (!passwordResetToken) {
+                showPortalFeedback('Lien de réinitialisation invalide.', 'error');
+                return;
+            }
+            const password = document.getElementById('reset-password').value;
+            const pin = document.getElementById('reset-pin').value.trim();
+            if (password.length < 8) {
+                showPortalFeedback('8 caractères minimum pour le nouveau mot de passe.', 'error');
+                return;
+            }
+            if (pin && !/^\d{4}$/.test(pin)) {
+                showPortalFeedback('Le PIN doit contenir 4 chiffres.', 'error');
+                return;
+            }
+            const confirm = await postApi('/api/v1/password-reset/confirm', {
+                token: passwordResetToken,
+                password,
+                pin
+            });
+            if (confirm.ok) {
+                passwordResetToken = '';
+                document.getElementById('password-reset-panel').classList.add('hidden');
+                showPortalFeedback('Mot de passe réinitialisé. Vous pouvez vous connecter.', 'success');
+            } else {
+                showPortalFeedback(confirm.data.error || 'Réinitialisation impossible.', 'error');
+            }
+        });
         document.getElementById('portal-tab-login').addEventListener('click', () => setPortalPane(0));
         document.getElementById('portal-tab-register').addEventListener('click', () => setPortalPane(1));
 
@@ -1078,72 +1402,110 @@
             saveRootState();
         });
 
-        document.getElementById('btn-print-statement').addEventListener('click', () => window.print());
+        document.getElementById('btn-print-statement').addEventListener('click', printStatement);
+        document.getElementById('btn-share-statement-whatsapp').addEventListener('click', shareStatementViaWhatsApp);
 
-        ['login-pin', 'reg-pin', 'reset-pin', 'unlock-pin-input', 'acc-pin'].forEach(id => {
+        document.getElementById('btn-generate-parent-link').addEventListener('click', async () => {
+            const status = document.getElementById('parent-share-status');
+            if (!getAuthToken()) {
+                status.textContent = 'Connecte-toi avec un compte cloud pour créer un lien partageable.';
+                showToast('Le partage Parent nécessite un compte cloud connecté.', 'warning');
+                return;
+            }
+            try {
+                const result = await postApi('/api/v1/parent-shares', {
+                    snapshot: createParentSnapshot(getActiveAccount())
+                }, true);
+                if (!result.ok) throw new Error(result.data.error || 'Impossible de créer le lien de suivi.');
+                const url = new URL('./parent.html', window.location.href);
+                url.searchParams.set('token', result.data.token);
+                const input = document.getElementById('parent-share-url');
+                input.value = url.toString();
+                input.classList.remove('hidden');
+                status.textContent = `Lien copiable ci-dessus. Il expire dans ${result.data.expiresInDays} jours; sa génération invalide le précédent.`;
+                try {
+                    await navigator.clipboard.writeText(input.value);
+                    status.textContent = `Lien copié. Il expire dans ${result.data.expiresInDays} jours; sa génération invalide le précédent.`;
+                } catch (_) {
+                    input.select();
+                    status.textContent += ' Sélectionne le lien pour le copier.';
+                }
+            } catch (error) {
+                status.textContent = error.message;
+                showToast(error.message, 'error');
+            }
+        });
+
+        document.getElementById('btn-revoke-parent-link').addEventListener('click', async () => {
+            const status = document.getElementById('parent-share-status');
+            if (!getAuthToken()) {
+                status.textContent = 'Connecte-toi avec un compte cloud pour révoquer un lien.';
+                showToast('Aucun compte cloud connecté.', 'warning');
+                return;
+            }
+            try {
+                const result = await postApi('/api/v1/parent-shares/revoke', {}, true);
+                if (!result.ok) throw new Error(result.data.error || 'Impossible de révoquer le lien.');
+                document.getElementById('parent-share-url').classList.add('hidden');
+                document.getElementById('parent-share-url').value = '';
+                status.textContent = 'Lien Parent révoqué.';
+            } catch (error) {
+                status.textContent = error.message;
+                showToast(error.message, 'error');
+            }
+        });
+
+        document.getElementById('pro-request-form').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const transactionReference = document.getElementById('pro-transaction-reference').value.trim();
+            if (transactionReference.length < 4 || transactionReference.length > 120) {
+                showToast('Le code de transaction doit contenir entre 4 et 120 caractères.', 'error');
+                return;
+            }
+            if (!getAuthToken()) {
+                showToast('Une connexion cloud est requise pour envoyer la demande Prime.', 'warning');
+                return;
+            }
+            try {
+                const result = await postApi('/api/v1/pro-requests', {
+                    provider: 'M-Pesa',
+                    transactionReference,
+                    studentId: getActiveAccount().studentId
+                }, true);
+                if (!result.ok) throw new Error(result.data.error || 'Impossible d’envoyer la demande Prime.');
+                const acc = getActiveAccount();
+                acc.proRequestStatus = 'pending';
+                saveRootState();
+                render();
+                document.getElementById('pro-transaction-reference').value = '';
+                showToast('Demande envoyée. Le statut Prime sera activé après validation.');
+            } catch (error) {
+                showToast(error.message, 'error');
+            }
+        });
+
+        document.getElementById('btn-refresh-pro').addEventListener('click', async () => {
+            if (!getAuthToken()) {
+                showToast('Une connexion cloud est requise pour vérifier le statut Prime.', 'warning');
+                return;
+            }
+            try {
+                const result = await getApi('/api/v1/account/status', true);
+                if (!result.ok) throw new Error(result.data.error || 'Impossible de charger le statut Prime.');
+                const acc = getActiveAccount();
+                acc.isPro = Boolean(result.data.isPro);
+                acc.proRequestStatus = result.data.requestStatus;
+                verifiedPrimeAccountId = acc.isPro ? acc.studentId : null;
+                saveRootState();
+                render();
+            } catch (error) {
+                showToast(error.message, 'error');
+            }
+        });
+
+        ['login-pin', 'reg-pin', 'unlock-pin-input', 'acc-pin'].forEach(id => {
             const input = document.getElementById(id);
             if (input) input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, '').slice(0, 4); });
-        });
-
-        document.getElementById('btn-show-password-reset').addEventListener('click', () => {
-            document.getElementById('reset-identifier').value = document.getElementById('login-identifier').value.trim();
-            document.getElementById('reset-pin').value = '';
-            document.getElementById('reset-new-password').value = '';
-            document.getElementById('reset-confirm-password').value = '';
-            hidePortalFeedback();
-            setPasswordResetVisible(true);
-        });
-        document.getElementById('btn-cancel-password-reset').addEventListener('click', () => {
-            setPasswordResetVisible(false);
-            hidePortalFeedback();
-        });
-        document.getElementById('portal-password-reset-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            hidePortalFeedback();
-            if (!appStateReady) {
-                showPortalFeedback('Les données du compte chargent encore. Réessayez dans un instant.', 'error');
-                return;
-            }
-
-            const identifierRaw = document.getElementById('reset-identifier').value.trim();
-            const pin = document.getElementById('reset-pin').value.trim();
-            const newPassword = document.getElementById('reset-new-password').value;
-            const confirmPassword = document.getElementById('reset-confirm-password').value;
-            if (!identifierRaw || !/^\d{4}$/.test(pin) || newPassword.length < 4 || newPassword !== confirmPassword) {
-                const message = !identifierRaw
-                    ? 'Saisissez l’identifiant de votre compte.'
-                    : !/^\d{4}$/.test(pin)
-                        ? 'Saisissez le code PIN de 4 chiffres de votre compte.'
-                        : newPassword.length < 4
-                            ? 'Le nouveau mot de passe doit contenir au moins 4 caractères.'
-                            : 'Les deux mots de passe ne correspondent pas.';
-                showPortalFeedback(message, 'error');
-                return;
-            }
-
-            const matchingAccounts = await Storage.findAccountsBySecret(
-                root.accounts,
-                identifierRaw,
-                pin,
-                'pinHash'
-            );
-            if (!matchingAccounts.length) {
-                showPortalFeedback('Identifiant ou code PIN incorrect.', 'error');
-                return;
-            }
-            if (matchingAccounts.length > 1) {
-                showPortalFeedback('Plusieurs comptes correspondent. Utilisez un e-mail, téléphone ou matricule propre à votre compte.', 'error');
-                return;
-            }
-            const account = matchingAccounts[0];
-
-            account.passwordHash = await Storage.hashSecret(newPassword, account.authSalt);
-            saveRootState();
-            document.getElementById('login-identifier').value = identifierRaw;
-            document.getElementById('login-password').value = '';
-            document.getElementById('login-pin').value = '';
-            setPasswordResetVisible(false);
-            showPortalFeedback('Mot de passe réinitialisé. Connectez-vous avec votre nouveau mot de passe.');
         });
 
         document.getElementById('portal-btn-viewport').addEventListener('click', () => {
@@ -1154,52 +1516,100 @@
         document.getElementById('portal-login-form').addEventListener('submit', async (e) => {
             e.preventDefault();
             hidePortalFeedback();
-            if (!appStateReady) {
-                showPortalFeedback('Les données du compte chargent encore. Réessayez dans un instant.', 'error');
-                return;
-            }
             const identifierRaw = (document.getElementById('login-identifier').value || '').trim();
             const identifier = identifierRaw.toLowerCase();
+            const contactNorm = normalizeContact(identifierRaw);
             const password = document.getElementById('login-password').value || '';
             const pin = (document.getElementById('login-pin').value || '').trim();
 
-            if (!identifier && !pin) {
-                showPortalFeedback('Saisissez votre identifiant ou votre code PIN à 4 chiffres.', 'error');
+            if (!identifier || !password || !/^\d{4}$/.test(pin)) {
+                showPortalFeedback('Saisissez votre identifiant, votre mot de passe et votre PIN à 4 chiffres.', 'error');
                 return;
             }
+
+            try {
+                const apiResult = await postApi('/api/v1/login', {
+                    contact: identifierRaw,
+                    password,
+                    pin
+                });
+                if (apiResult.status === 401) {
+                    showPortalFeedback('Identifiant ou mot de passe incorrect.', 'error');
+                    return;
+                }
+                if (apiResult.status === 503) throw new Error('API_DATABASE_UNAVAILABLE');
+                if (!apiResult.ok) {
+                    showPortalFeedback(apiResult.data.error || 'Connexion impossible.', 'error');
+                    return;
+                }
+
+                const remoteUser = apiResult.data.user;
+                let matched = Object.values(root.accounts || {}).find(a =>
+                    normalizeContact(a.contact || '') === normalizeContact(remoteUser.contact)
+                );
+                if (!matched) {
+                    const studentId = remoteUser.id;
+                    matched = createAccountData({
+                        studentId,
+                        name: remoteUser.name,
+                        contact: remoteUser.contact,
+                        university: remoteUser.university,
+                        matricule: remoteUser.matricule,
+                        verificationStatus: 'en_attente',
+                        isSynced: true,
+                        isPro: Boolean(remoteUser.isPro)
+                    });
+                    root.accounts[studentId] = matched;
+                }
+                matched.isPro = Boolean(remoteUser.isPro);
+                setAuthToken(apiResult.data.token);
+                await hydrateAccountHashes(matched, pin || null, password);
+                const statusResult = await getApi('/api/v1/account/status', true);
+                if (statusResult.ok) {
+                    matched.isPro = Boolean(statusResult.data.isPro);
+                    matched.proRequestStatus = statusResult.data.requestStatus || null;
+                    verifiedPrimeAccountId = matched.isPro ? matched.studentId : null;
+                    saveRootState();
+                }
+                const jcStatusResult = await getApi('/api/v1/jc/status', true);
+                if (jcStatusResult.ok) {
+                    matched.isPro = Boolean(jcStatusResult.data.allowed);
+                    verifiedPrimeAccountId = matched.isPro ? matched.studentId : null;
+                    saveRootState();
+                }
+                const cloudResult = await getApi('/api/v1/sync', true);
+                if (cloudResult.ok && cloudResult.data.snapshot) {
+                    await restoreCloudAccount(
+                        matched,
+                        cloudResult.data.snapshot,
+                        password,
+                        pin,
+                        cloudResult.data.updatedAt
+                    );
+                }
+                enterOfficialWorkspace(matched, `Bienvenue ${matched.name}.`);
+                return;
+            } catch (_) {
+                // Accès hors ligne uniquement pour un compte déjà créé sur cet appareil.
+            }
+
             const accountsList = Object.values(root.accounts || {});
             let matched = null;
             if (identifier) {
-                const candidates = Storage.findAccountsByIdentifier(root.accounts, identifierRaw);
-                if (!candidates.length) {
-                    showPortalFeedback('Aucun compte trouvé pour cet identifiant.', 'error');
-                    return;
-                }
-                const pinMatches = pin
-                    ? await Storage.findAccountsBySecret(root.accounts, identifierRaw, pin, 'pinHash')
-                    : [];
-                const passwordMatches = password
-                    ? await Storage.findAccountsBySecret(root.accounts, identifierRaw, password, 'passwordHash')
-                    : [];
-                const authenticatedAccounts = [...new Set([...pinMatches, ...passwordMatches])];
-                if (!authenticatedAccounts.length) {
-                    showPortalFeedback('Mot de passe ou code PIN incorrect.', 'error');
-                    return;
-                }
-                if (authenticatedAccounts.length > 1) {
-                    showPortalFeedback('Plusieurs comptes correspondent. Utilisez un e-mail, téléphone ou matricule propre à votre compte.', 'error');
-                    return;
-                }
-                matched = authenticatedAccounts[0];
-            } else if (pin) {
-                for (const a of accountsList) {
-                    if (await Storage.verifySecret(pin, a.authSalt, a.pinHash)) {
-                        matched = a;
-                        break;
-                    }
-                }
+                matched = accountsList.find(a =>
+                    String(a.contact || '').toLowerCase() === identifier ||
+                    (contactNorm && normalizeContact(a.contact || '') === contactNorm) ||
+                    String(a.matricule || '').toLowerCase() === identifier ||
+                    String(a.name || '').toLowerCase() === identifier
+                );
                 if (!matched) {
-                    showPortalFeedback('Code PIN inconnu.', 'error');
+                    showPortalFeedback('Serveur indisponible : aucun compte hors ligne trouvé sur cet appareil.', 'error');
+                    return;
+                }
+                const passOk = await Storage.verifySecret(password, matched.authSalt, matched.passwordHash);
+                const pinOk = await Storage.verifySecret(pin, matched.authSalt, matched.pinHash);
+                if (!passOk || !pinOk) {
+                    showPortalFeedback('Identifiant, mot de passe ou PIN incorrect.', 'error');
                     return;
                 }
             }
@@ -1210,10 +1620,6 @@
             e.preventDefault();
             clearRegisterFieldErrors();
             hidePortalFeedback();
-            if (!appStateReady) {
-                showPortalFeedback('Les données du compte chargent encore. Réessayez dans un instant.', 'error');
-                return;
-            }
 
             const rawName = (document.getElementById('reg-name').value || '').trim();
             const rawContact = (document.getElementById('reg-contact').value || '').trim();
@@ -1227,31 +1633,57 @@
             let hasError = false;
             if (rawName.length < 2) { setRegisterFieldError('err-reg-name', 'Nom ou pseudo requis.'); hasError = true; }
             if (!isValidContact(rawContact)) { setRegisterFieldError('err-reg-contact', 'E-mail ou téléphone valide requis.'); hasError = true; }
-            if (rawPassword && rawPassword.length < 4) { setRegisterFieldError('err-reg-password', '4 caractères minimum.'); hasError = true; }
+            if (!rawPassword || rawPassword.length < 8) { setRegisterFieldError('err-reg-password', '8 caractères minimum.'); hasError = true; }
             if (!/^\d{4}$/.test(rawPin)) { setRegisterFieldError('err-reg-pin', '4 chiffres requis.'); hasError = true; }
             if (rawUniversity.length < 2) { setRegisterFieldError('err-reg-university', 'Établissement requis.'); hasError = true; }
             if (hasError) { showPortalFeedback('Complétez les champs obligatoires (*).', 'error'); return; }
 
             const newUuid = Storage.generateUuid();
             const finalMatricule = 'ETU-2026-' + Math.floor(15000 + Math.random() * 84999);
+            let remoteUser = null;
+            try {
+                const apiResult = await postApi('/api/v1/register', {
+                    name: rawName,
+                    contact: rawContact,
+                    password: rawPassword,
+                    pin: rawPin,
+                    university: rawUniversity,
+                    matricule: finalMatricule
+                });
+                if (apiResult.status === 409) {
+                    showPortalFeedback(apiResult.data.error || 'Ce compte existe déjà.', 'error');
+                    return;
+                }
+                if (apiResult.status === 503) throw new Error('API_DATABASE_UNAVAILABLE');
+                if (!apiResult.ok) {
+                    showPortalFeedback(apiResult.data.error || 'Création du compte impossible.', 'error');
+                    return;
+                }
+                remoteUser = apiResult.data.user;
+                setAuthToken(apiResult.data.token);
+            } catch (_) {
+                showPortalFeedback('Le serveur cloud est indisponible. Une copie locale sera créée sur cet appareil.', 'warning');
+            }
+
             const authSalt = Storage.generateSalt();
             const newAccount = createAccountData({
-                studentId: newUuid,
+                studentId: remoteUser?.id || newUuid,
                 name: rawName,
                 contact: rawContact,
                 authSalt,
                 passwordHash: await Storage.hashSecret(rawPassword || rawPin, authSalt),
                 pinHash: await Storage.hashSecret(rawPin, authSalt),
-                pinHint: rawPin,
                 university: rawUniversity,
                 level: rawLevel,
-                matricule: finalMatricule,
+                matricule: remoteUser?.matricule || finalMatricule,
                 verificationStatus: 'en_attente',
                 isSynced: false,
                 currency,
                 rate
             });
-            root.accounts[newUuid] = newAccount;
+            newAccount.isPro = Boolean(remoteUser?.isPro);
+            if (newAccount.isPro) verifiedPrimeAccountId = newAccount.studentId;
+            root.accounts[newAccount.studentId] = newAccount;
             enqueueSyncOperation(newAccount, 'student_registration', { studentId: newUuid, matricule: finalMatricule });
             saveRootState();
             setPortalPane(0);
@@ -1300,11 +1732,67 @@
             saveRootState();
         });
 
-        document.querySelectorAll('.bottom-nav-btn').forEach(btn => btn.addEventListener('click', () => setBottomNavTab(btn.dataset.navTab)));
+        document.querySelectorAll('.bottom-nav-btn').forEach(btn => btn.addEventListener('click', () => {
+            if (btn.dataset.navTab === 'jc') {
+                toggleJcAssistant(true);
+                return;
+            }
+            setBottomNavTab(btn.dataset.navTab);
+        }));
         document.getElementById('account-switcher').addEventListener('change', (e) => {
             root.activeAccountId = e.target.value;
             saveRootState();
             render();
+        });
+        document.getElementById('collection-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const name = document.getElementById('collection-name').value.trim();
+            const amount = Number(document.getElementById('collection-amount').value);
+            const currency = document.getElementById('collection-currency').value;
+            const payerLines = document.getElementById('collection-payers').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+            const payers = payerLines.map(line => {
+                const [rawName, ...phoneParts] = line.split('|');
+                const payerName = rawName.trim();
+                const phone = phoneParts.join('|').trim();
+                return { name: payerName, phone };
+            });
+            if (!name || !Number.isFinite(amount) || amount <= 0 || !payers.length ||
+                payers.some(payer => !payer.name || !normalizeWhatsappPhone(payer.phone))) {
+                showToast('Vérifie le nom, le montant et chaque ligne au format Nom | téléphone valide.', 'error');
+                return;
+            }
+            const acc = getActiveAccount();
+            if (!Array.isArray(acc.collections)) acc.collections = [];
+            acc.collections.push({
+                id: Storage.generateUuid(),
+                name,
+                amount,
+                currency,
+                createdAt: new Date().toISOString(),
+                payers: payers.map(payer => ({ ...payer, id: Storage.generateUuid(), paidAt: null }))
+            });
+            saveRootState();
+            e.target.reset();
+            document.getElementById('collection-currency').value = acc.settings.currency;
+            render();
+            showToast('Collecte créée.');
+        });
+        document.getElementById('collections-list').addEventListener('click', (e) => {
+            const button = e.target.closest('button[data-action]');
+            if (!button) return;
+            const acc = getActiveAccount();
+            const collection = (acc.collections || []).find(item => item.id === button.dataset.collectionId);
+            const payer = collection && collection.payers.find(item => item.id === button.dataset.payerId);
+            if (!collection || !payer) {
+                showToast('Collecte ou payeur introuvable.', 'error');
+                return;
+            }
+            if (button.dataset.action === 'confirm-collection-payment') {
+                payer.paidAt = new Date().toISOString();
+                saveRootState();
+                render();
+            }
+            createCollectionReceipt(collection, payer);
         });
         document.getElementById('btn-verify-student').addEventListener('click', () => {
             const acc = getActiveAccount();
@@ -1324,17 +1812,17 @@
             render();
         });
 
-        // Contrôles du système de publicités accumulées & mise à jour obligatoire
         document.getElementById('btn-toggle-network').addEventListener('click', () => {
             root.isOnline = !root.isOnline;
             if (root.isOnline) {
-                const res = AdsUpdate.accumulateSilentAdWhenOnline(root, 'online_toggle');
                 saveRootState();
                 render();
-                showToast(`En ligne : aucune pub affichée maintenant (1 annonce mise en réserve pour la prochaine mise à jour : ${res.count}/${AdsUpdate.MAX_ADS_CAP}).`);
+                showToast('Mode en ligne activé.');
+                if (getAuthToken()) setTimeout(() => { runIdempotentSync(); }, 300);
             } else {
                 saveRootState();
                 render();
+                showToast('Mode hors ligne activé.');
             }
         });
 
@@ -1352,26 +1840,6 @@
             });
         }
 
-        document.getElementById('btn-simulate-mandatory-update').addEventListener('click', () => {
-            AdsUpdate.triggerMandatoryUpdateCheck(root);
-            saveRootState();
-            render();
-        });
-
-        document.getElementById('btn-start-mandatory-update').addEventListener('click', () => {
-            AdsUpdate.startMandatoryUpdateSequence(root, saveRootState, () => {
-                render();
-                showToast('Application à jour ! Profite de ton espace sans publicité.');
-            });
-        });
-
-        document.getElementById('btn-next-queued-ad').addEventListener('click', () => {
-            AdsUpdate.advanceToNextQueuedAd();
-        });
-
-        document.getElementById('btn-finish-update-modal').addEventListener('click', () => {
-            AdsUpdate.closeCompletedUpdateModal();
-        });
 
         document.getElementById('account-form').addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -1385,13 +1853,14 @@
             if (!name) { showToast('Nom ou pseudo requis.', 'error'); return; }
             if (pinInput && !/^\d{4}$/.test(pinInput)) { showToast('PIN sur 4 chiffres requis.', 'error'); return; }
             if (mode === 'create') {
+                if (!pinInput) { showToast('Choisis un PIN à 4 chiffres pour créer ce compte.', 'error'); return; }
                 const newId = Storage.generateUuid();
-                const chosenPin = pinInput || '1234';
+                const chosenPin = pinInput;
                 const salt = Storage.generateSalt();
                 const newAcc = createAccountData({
                     studentId: newId, name, contact: contact || 'non-renseigne',
                     authSalt: salt, pinHash: await Storage.hashSecret(chosenPin, salt),
-                    passwordHash: await Storage.hashSecret(chosenPin, salt), pinHint: chosenPin,
+                    passwordHash: await Storage.hashSecret(chosenPin, salt),
                     university, matricule, academicYear, verificationStatus: 'en_attente'
                 });
                 root.accounts[newId] = newAcc;
@@ -1430,15 +1899,6 @@
             saveRootState();
             render();
             showToast('Repères appliqués.');
-        });
-
-        document.getElementById('cloud-sync-consent').addEventListener('change', (e) => {
-            const acc = getActiveAccount();
-            acc.cloudSyncConsentAt = e.target.checked ? new Date().toISOString() : null;
-            saveRootState();
-            showToast(e.target.checked
-                ? 'Consentement enregistré. Les données seront envoyées uniquement lorsque vous lancerez la synchronisation.'
-                : 'La synchronisation cloud est désactivée pour ce compte.');
         });
 
         document.getElementById('btn-sync-now').addEventListener('click', runIdempotentSync);
@@ -1564,7 +2024,6 @@
                 document.getElementById('entry-amount').value = '';
                 document.getElementById('entry-motif').value = '';
             }
-            if (root.isOnline) AdsUpdate.accumulateSilentAdWhenOnline(root, 'quick_entry');
             saveRootState();
             render();
             showToast('Enregistré.');
@@ -1672,7 +2131,6 @@
         document.getElementById('btn-cancel-reset').addEventListener('click', () => document.getElementById('reset-confirm-box').classList.add('hidden'));
         document.getElementById('btn-confirm-reset').addEventListener('click', async () => {
             root = createDefaultRootState();
-            await initDefaultHashesIfNeeded();
             saveRootState();
             document.getElementById('reset-confirm-box').classList.add('hidden');
             render();
@@ -1681,6 +2139,32 @@
     }
 
     bindEvents();
+    const resetTokenFromUrl = new URL(window.location.href).searchParams.get('resetToken');
+    if (resetTokenFromUrl) {
+        passwordResetToken = resetTokenFromUrl;
+        setPortalPane(0);
+        document.getElementById('password-reset-panel').classList.remove('hidden');
+    }
+    window.addEventListener('online', () => {
+        root.isOnline = true;
+        saveRootState();
+        render();
+        if (getAuthToken()) {
+            showToast('Connexion rétablie : synchronisation automatique en cours.');
+            setTimeout(() => { runIdempotentSync(); }, 300);
+        }
+    });
+    window.addEventListener('offline', () => {
+        root.isOnline = false;
+        saveRootState();
+        render();
+        showToast('Connexion interrompue : les modifications restent disponibles hors ligne.', 'warning');
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && navigator.onLine && getAuthToken() && root.isAuthenticated) {
+            setTimeout(() => { runIdempotentSync(); }, 300);
+        }
+    });
     setBottomNavTab(currentNavTab);
     if (SelfHeal) {
         SelfHeal.installGlobalCrashGuard(() => {
@@ -1691,21 +2175,7 @@
     }
     Storage.loadFromIdbOrLocal(createDefaultRootState, normalizeRootObject).then(async (loaded) => {
         root = SelfHeal ? SelfHeal.runFullSystemRepair(loaded, createDefaultRootState).repairedRoot : loaded;
-        await initDefaultHashesIfNeeded();
         saveRootState();
-        appStateReady = true;
         render();
-        const cloudCallback = new URLSearchParams(window.location.search);
-        if (window.HomeWiseCloudAuth && (cloudCallback.has('code') || cloudCallback.has('error'))) {
-            try {
-                await window.HomeWiseCloudAuth.initialize('student');
-                if (window.HomeWiseCloudAuth.consumePendingSync()) await runIdempotentSync();
-            } catch (error) {
-                showToast(`Connexion cloud impossible : ${error.message}`, 'error');
-            }
-        }
-    }).catch((error) => {
-        console.error('HomeWise account data could not be initialized.', error);
-        showPortalFeedback('Impossible de charger les données du compte. Rechargez la page et réessayez.', 'error');
     });
 })();

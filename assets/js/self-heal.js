@@ -195,10 +195,6 @@
             allFixes.push(...accFixes);
         }
 
-        if (global.HomeWiseAdsUpdate) {
-            global.HomeWiseAdsUpdate.ensureAdQueueState(rootState);
-        }
-
         lastHealthReport = {
             checkedAt: new Date().toLocaleTimeString('fr-FR'),
             repairsCount: allFixes.length,

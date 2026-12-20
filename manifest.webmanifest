@@ -1,7 +1,7 @@
 {
-  "name": "HomeWise — Espace Étudiant Pro",
+  "name": "HomeWise",
   "short_name": "HomeWise",
-  "description": "Application budgétaire étudiante avec auto-réparation et diffusion publicitaire pendant les mises à jour",
+  "description": "Assistant budgétaire étudiant avec stockage local, synchronisation et auto-réparation",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

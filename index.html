@@ -4,12 +4,12 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="description" content="HomeWise — Application budgétaire étudiante sans interruption publicitaire (PWA)" />
+    <meta name="description" content="HomeWise — Pilotage budgétaire étudiant, hors ligne et sécurisé" />
     <meta name="theme-color" content="#1B365D" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="HomeWise" />
-    <title>HomeWise — Espace Étudiant Pro</title>
+    <title>HomeWise — Assistant budgétaire étudiant</title>
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="assets/icons/icon-192.svg" />
     <link rel="apple-touch-icon" href="assets/icons/icon-192.svg" />
@@ -47,7 +47,7 @@
                     <form id="portal-login-form" novalidate class="form-stack">
                         <div>
                             <label for="login-identifier" class="field-label">Identifiant (e-mail, téléphone, pseudo ou matricule)</label>
-                            <input id="login-identifier" class="field-input" type="text" autocomplete="username" placeholder="Ex. +243 81 420 1190 ou Grâce K." />
+                            <input id="login-identifier" class="field-input" type="text" autocomplete="username" placeholder="Ex. +243 81 420 1190 ou Bronly M." />
                         </div>
                         <div class="grid-2 sm-two">
                             <div>
@@ -56,40 +56,24 @@
                             </div>
                             <div>
                                 <label for="login-pin" class="field-label">Code PIN (4 chiffres)</label>
-                                <input id="login-pin" class="field-input tabular-nums" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Ex. 1234" />
+                                <input id="login-pin" class="field-input tabular-nums" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Ex. 1234" required />
                             </div>
                         </div>
                         <button type="submit" class="btn btn-primary btn-full touch-min">Entrer dans mon espace</button>
+                        <button id="btn-forgot-password" type="button" class="btn btn-soft btn-full touch-min">Mot de passe oublié</button>
+                    </form>
+                    <form id="password-reset-panel" class="hidden form-stack" novalidate>
+                        <div>
+                            <label for="reset-password" class="field-label">Nouveau mot de passe</label>
+                            <input id="reset-password" class="field-input" type="password" autocomplete="new-password" minlength="8" />
+                        </div>
+                        <div>
+                            <label for="reset-pin" class="field-label">Nouveau PIN (optionnel)</label>
+                            <input id="reset-pin" class="field-input tabular-nums" type="password" inputmode="numeric" maxlength="4" />
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-full touch-min">Confirmer la réinitialisation</button>
                     </form>
 
-                    <button id="btn-show-password-reset" type="button" class="btn btn-soft btn-sm" style="align-self:center;">Mot de passe oublié ?</button>
-
-                    <form id="portal-password-reset-form" novalidate class="hidden form-stack">
-                        <p class="card-caption" style="margin:0;">Saisissez l’identifiant du compte, son code PIN et un nouveau mot de passe.</p>
-                        <div>
-                            <label for="reset-identifier" class="field-label">Identifiant (e-mail, téléphone, pseudo ou matricule)</label>
-                            <input id="reset-identifier" class="field-input" type="text" autocomplete="username" />
-                        </div>
-                        <div>
-                            <label for="reset-pin" class="field-label">Code PIN du compte (4 chiffres)</label>
-                            <input id="reset-pin" class="field-input tabular-nums" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="current-password" />
-                        </div>
-                        <div>
-                            <label for="reset-new-password" class="field-label">Nouveau mot de passe</label>
-                            <input id="reset-new-password" class="field-input" type="password" autocomplete="new-password" />
-                        </div>
-                        <div>
-                            <label for="reset-confirm-password" class="field-label">Confirmer le nouveau mot de passe</label>
-                            <input id="reset-confirm-password" class="field-input" type="password" autocomplete="new-password" />
-                        </div>
-                        <button type="submit" class="btn btn-primary btn-full touch-min">Réinitialiser le mot de passe</button>
-                        <button id="btn-cancel-password-reset" type="button" class="btn btn-soft btn-full touch-min">Retour à la connexion</button>
-                    </form>
-
-                    <div id="portal-demo-section" class="demo-section">
-                        <span class="demo-heading">Comptes de démonstration</span>
-                        <div id="portal-quick-accounts" class="form-stack" style="gap:7px;"></div>
-                    </div>
                 </div>
 
                 <!-- INSCRIPTION -->
@@ -98,19 +82,19 @@
                         <div class="grid-2 sm-two">
                             <div>
                                 <label for="reg-name" class="field-label">Nom ou pseudo *</label>
-                                <input id="reg-name" class="field-input" type="text" placeholder="Ex. Sarah M." />
+                                <input id="reg-name" class="field-input" type="text" placeholder="Ex. Jécolia l." />
                                 <p id="err-reg-name" class="hidden field-error"></p>
                             </div>
                             <div>
                                 <label for="reg-contact" class="field-label">E-mail ou téléphone *</label>
-                                <input id="reg-contact" class="field-input" type="text" inputmode="tel" placeholder="Ex. +243 81 000 0000" />
+                                <input id="reg-contact" class="field-input" type="text" inputmode="tel" placeholder="Ex. +243 83 000 0000" />
                                 <p id="err-reg-contact" class="hidden field-error"></p>
                             </div>
                         </div>
                         <div class="grid-2 always-two">
                             <div>
                                 <label for="reg-password" class="field-label">Mot de passe</label>
-                                <input id="reg-password" class="field-input" type="password" autocomplete="new-password" placeholder="Min. 4 car." />
+                                <input id="reg-password" class="field-input" type="password" autocomplete="new-password" placeholder="Min. 8 car." />
                                 <p id="err-reg-password" class="hidden field-error"></p>
                             </div>
                             <div>
@@ -127,7 +111,7 @@
                             </div>
                             <div>
                                 <label for="reg-level" class="field-label">Promotion / Niveau</label>
-                                <input id="reg-level" class="field-input" type="text" placeholder="Ex. L2 Sciences" />
+                                <input id="reg-level" class="field-input" type="text" placeholder="Ex. L1 Sciences" />
                             </div>
                         </div>
                         <div class="grid-2 always-two">
@@ -151,71 +135,6 @@
 
         <!-- ESPACE PRINCIPAL -->
         <div id="official-workspace" class="hidden" style="flex:1; display:flex; flex-direction:column;">
-            <!-- MODALE MISE À JOUR OBLIGATOIRE + LECTEUR D'ANNONCES ACCUMULÉES -->
-            <div id="mandatory-update-modal" class="hidden lock-overlay" role="dialog" aria-modal="true" aria-labelledby="update-target-version">
-                <div class="lock-card">
-                    <!-- Étape 1 : Annonce de la mise à jour obligatoire -->
-                    <div id="update-intro-pane" class="form-stack">
-                        <div style="display:flex; align-items:center; gap:10px;">
-                            <div class="brand-mark" style="width:40px; height:40px;">HW</div>
-                            <div>
-                                <h2 id="update-target-version" class="card-title" style="font-size:15.5px;">Mise à jour obligatoire v1.7.0</h2>
-                                <p class="card-caption">Requise pour continuer à synchroniser ton compte</p>
-                            </div>
-                        </div>
-                        <div class="soft-panel">
-                            <p id="update-release-notes" class="card-caption" style="margin:0; color:var(--text-main);">
-                                Nouveau moteur graphique, sauvegarde cloud renforcée et optimisations batterie.
-                            </p>
-                            <span id="update-queued-ads-badge" class="status-pill" style="align-self:flex-start;">
-                                3 annonce(s) accumulée(s) prête(s)
-                            </span>
-                        </div>
-                        <p class="card-caption" style="margin:0;">
-                            Pendant le téléchargement des nouveaux fichiers, tes annonces partenaires mises en réserve hors-écran vont défiler sans jamais te couper pendant tes études.
-                        </p>
-                        <button id="btn-start-mandatory-update" type="button" class="btn btn-primary btn-full touch-min">
-                            Lancer la mise à jour maintenant
-                        </button>
-                    </div>
-
-                    <!-- Étape 2 : Défilement séquentiel des annonces accumulées pendant la mise à jour -->
-                    <div id="update-ads-player-pane" class="hidden form-stack">
-                        <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px;">
-                            <span id="update-overall-label" style="font-weight:700; color:var(--brand);">Téléchargement mise à jour...</span>
-                            <span id="ad-sequence-counter" class="status-pill tabular-nums">Annonce 1 / 3</span>
-                        </div>
-                        <div class="progress-track">
-                            <div id="update-overall-progress" class="progress-fill" style="width:20%; background:var(--accent);"></div>
-                        </div>
-
-                        <div id="ad-spotlight-container" class="ad-spotlight-card">
-                            <div class="ad-badge-top">
-                                <span id="ad-sponsor-name">Partenaire Campus</span>
-                                <span id="ad-sponsor-badge" style="background:rgba(255,255,255,0.2); padding:2px 7px; border-radius:999px;">Sponsorisé</span>
-                            </div>
-                            <h3 id="ad-sponsor-title" style="margin:0; font-size:16px; font-weight:800; line-height:1.3;">Titre de l'offre</h3>
-                            <p id="ad-sponsor-desc" style="margin:0; font-size:12.5px; opacity:0.92; line-height:1.45;">Description de l'offre partenaire.</p>
-                            <a id="ad-sponsor-cta" href="#" class="ad-cta-link">Découvrir l'offre</a>
-                        </div>
-
-                        <button id="btn-next-queued-ad" type="button" class="btn btn-primary btn-full touch-min" disabled>
-                            Installation en cours (4s)...
-                        </button>
-                    </div>
-
-                    <!-- Étape 3 : Mise à jour terminée -->
-                    <div id="update-complete-pane" class="hidden form-stack" style="text-align:center;">
-                        <div class="brand-mark" style="margin:0 auto; background:var(--accent);">✓</div>
-                        <h3 class="card-title" style="font-size:16px;">Mise à jour installée !</h3>
-                        <p id="update-done-summary" class="card-caption" style="margin:0; color:var(--text-main);"></p>
-                        <button id="btn-finish-update-modal" type="button" class="btn btn-accent btn-full touch-min">
-                            Accéder à HomeWise
-                        </button>
-                    </div>
-                </div>
-            </div>
-
             <!-- VERROUILLAGE PIN -->
             <div id="pin-lock-screen" class="hidden lock-overlay">
                 <div class="lock-card">
@@ -361,7 +280,7 @@
                             <span id="recap-verdict-badge" class="status-pill">Semaine maîtrisée</span>
                         </div>
 
-                        <div class="grid-3 tabular-nums">
+                        <div class="grid-3 recap-metrics tabular-nums">
                             <div class="stat-tile stat-tile--peach">
                                 <span class="stat-tile-label">Total dépensé</span>
                                 <strong id="recap-total-spent" class="stat-tile-value">0,00 $</strong>
@@ -401,7 +320,7 @@
                     </section>
 
                     <section class="app-card">
-                        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+                        <div class="account-academic-actions">
                             <div style="display:flex; align-items:center; gap:8px;">
                                 <span class="demo-heading">Semaine</span>
                                 <span id="sim-day-badge" class="status-pill tabular-nums" style="background:var(--surface-soft); color:var(--text-main); border:1px solid var(--border);">Jour 1</span>
@@ -684,7 +603,7 @@
                         <div id="export-box" class="hidden soft-panel" style="background:#0F172A; color:#FFFFFF; border-color:#1E293B;">
                             <div style="display:flex; justify-content:space-between; align-items:center;">
                                 <strong id="export-box-title" style="font-size:12px;">Export des données</strong>
-                                <div style="display:flex; gap:6px;">
+                                <div class="account-action-buttons">
                                     <button id="btn-copy-export" type="button" class="btn btn-secondary btn-sm">Copier</button>
                                     <button id="btn-close-export" type="button" class="btn btn-secondary btn-sm">Fermer</button>
                                 </div>
@@ -693,6 +612,39 @@
                         </div>
 
                         <div id="history-list" class="history-scroll tabular-nums"></div>
+                    </section>
+
+                    <section class="app-card">
+                        <div>
+                            <h2 class="card-title">Cotisations / Likelemba</h2>
+                            <p class="card-caption">Crée une collecte; après confirmation, imprime le reçu en PDF et joins-le dans WhatsApp.</p>
+                        </div>
+                        <form id="collection-form" class="form-stack">
+                            <div>
+                                <label for="collection-name" class="field-label">Nom de la collecte</label>
+                                <input id="collection-name" class="field-input" type="text" maxlength="80" placeholder="Ex. Syllabus L1" required />
+                            </div>
+                            <div class="grid-2 always-two">
+                                <div>
+                                    <label for="collection-amount" class="field-label">Montant par personne</label>
+                                    <input id="collection-amount" class="field-input tabular-nums" type="number" min="0.01" step="0.01" required />
+                                </div>
+                                <div>
+                                    <label for="collection-currency" class="field-label">Devise</label>
+                                    <select id="collection-currency" class="field-input">
+                                        <option value="USD">USD ($)</option>
+                                        <option value="CDF">CDF (FC)</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div>
+                                <label for="collection-payers" class="field-label">Liste des payeurs (un par ligne : Nom | Téléphone)</label>
+                                <textarea id="collection-payers" class="field-input" rows="4" maxlength="3000" placeholder="Grâce K. | +243 81 000 0000&#10;Patrick M. | +243 82 000 0000" required></textarea>
+                            </div>
+                            <button type="submit" class="btn btn-primary btn-full touch-min">Créer la collecte</button>
+                        </form>
+                        <div id="collections-list" class="form-stack" style="gap:8px;"></div>
+                        <section id="collection-receipt" class="app-card hidden" aria-live="polite"></section>
                     </section>
                 </div>
 
@@ -729,41 +681,144 @@
                         </button>
                     </section>
 
-                    <!-- Carte Système de Mises à Jour & Publicités Différées -->
+                    <!-- Carte système et mises à jour -->
                     <section class="app-card">
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                             <div>
-                                <h2 class="card-title">Mises à jour &amp; Annonces différées</h2>
-                                <p class="card-caption">0 pub en session • Diffusion regroupée lors des mises à jour</p>
+                                <h2 class="card-title">Système &amp; mises à jour</h2>
+                                <p class="card-caption">Mises à jour PWA sans publicité ni blocage</p>
                             </div>
-                            <span id="app-installed-version-label" class="status-pill tabular-nums">v1.6.0</span>
+                            <span id="app-installed-version-label" class="status-pill tabular-nums">v1.8.0</span>
                         </div>
                         <div class="grid-2 always-two tabular-nums">
                             <div class="stat-tile stat-tile--mint">
-                                <span class="stat-tile-label">File accumulée</span>
-                                <strong id="ads-queued-count-label" class="stat-tile-value" style="font-size:13px;">0 / 5 en réserve</strong>
-                                <span class="stat-tile-sub">Silencieux en ligne</span>
+                                <span class="stat-tile-label">Mode hors ligne</span>
+                                <strong class="stat-tile-value" style="font-size:13px;">Disponible</strong>
+                                <span class="stat-tile-sub">Données locales préservées</span>
                             </div>
                             <div class="stat-tile stat-tile--lavender">
-                                <span class="stat-tile-label">Bilan diffusion</span>
-                                <strong id="ads-delivered-total-label" class="stat-tile-value" style="font-size:13px;">0 diffusée(s)</strong>
-                                <span class="stat-tile-sub">Pendant les MàJ</span>
+                                <span class="stat-tile-label">Synchronisation</span>
+                                <strong id="system-sync-label" class="stat-tile-value" style="font-size:13px;">Locale</strong>
+                                <span class="stat-tile-sub">API cloud optionnelle</span>
                             </div>
                         </div>
-                        <button id="btn-simulate-mandatory-update" type="button" class="btn btn-primary btn-full touch-min">
-                            Simuler une mise à jour obligatoire (diffuser la file)
-                        </button>
                     </section>
 
                     <section id="account-drawer" class="app-card">
                         <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:10px; border-bottom:1px solid var(--border);">
                             <div>
-                                <h2 class="card-title">Compte Étudiant &amp; Statut Académique</h2>
-                                <p class="card-caption">Profil, préférences et stockage IndexedDB</p>
+                                <h2 class="card-title">Compte et paramètres</h2>
+                                <p class="card-caption">Profil, Prime, budget et partage</p>
                             </div>
                             <button id="btn-install-pwa" type="button" class="btn btn-primary btn-sm touch-min">Installer l'app</button>
                         </div>
 
+                        <details id="homewise-user-guide" class="homewise-guide">
+                            <summary>
+                                <span>
+                                    <strong>Guide d’emploi complet</strong>
+                                    <small>Accueil, carnet, rappels, compte, sauvegarde et JC</small>
+                                </span>
+                                <span class="homewise-guide-badge">Ouvrir</span>
+                            </summary>
+                                <div class="homewise-guide-content">
+                                    <section>
+                                        <span class="homewise-guide-step">1</span>
+                                        <div>
+                                            <h3>Configurer votre profil</h3>
+                                            <p>Renseignez votre nom, établissement, année académique, devise et taux de change dans Compte. Ces données personnalisent les soldes et rapports.</p>
+                                        </div>
+                                    </section>
+                                    <section>
+                                        <span class="homewise-guide-step">2</span>
+                                        <div>
+                                            <h3>Ajouter une entrée ou une dépense</h3>
+                                            <p>Dans Carnet, choisissez Entrée, Dépense ou Imprévu. Indiquez montant, devise, canal, catégorie et motif. L’écriture est sauvegardée localement puis synchronisée.</p>
+                                        </div>
+                                    </section>
+                                    <section>
+                                        <span class="homewise-guide-step">3</span>
+                                        <div>
+                                            <h3>Suivre votre rythme</h3>
+                                            <p>Accueil affiche le reste disponible, les dépenses, les alertes et le matelas. Validez chaque jour pour conserver une série sans dépassement.</p>
+                                        </div>
+                                    </section>
+                                    <section>
+                                        <span class="homewise-guide-step">4</span>
+                                        <div>
+                                            <h3>Gérer les échéances</h3>
+                                            <p>Dans Carnet, sélectionnez À venir, puis ajoutez un titre, une date estimée et un montant. Retrouvez les rappels dans l’onglet Rappels et marquez-les comme confirmés ou reportés.</p>
+                                        </div>
+                                    </section>
+                                    <section>
+                                        <span class="homewise-guide-step">5</span>
+                                        <div>
+                                            <h3>Protéger une réserve</h3>
+                                            <p>Dans Accueil, utilisez Ajouter à la réserve pour reconstituer le matelas. Puiser sert uniquement aux imprévus et conserve l’historique des mouvements.</p>
+                                        </div>
+                                    </section>
+                                    <section>
+                                        <span class="homewise-guide-step">6</span>
+                                        <div>
+                                            <h3>Sauvegarder et restaurer</h3>
+                                            <p>Exportez une sauvegarde JSON depuis Carnet ou un relevé CSV depuis Historique. Avant de restaurer, exportez l’état actuel pour éviter toute perte.</p>
+                                        </div>
+                                    </section>
+                                    <section>
+                                        <span class="homewise-guide-step">7</span>
+                                        <div>
+                                            <h3>Partager avec un parent ou tuteur</h3>
+                                            <p>Dans Compte, générez un lien privé de suivi valable 30 jours. Révoquez-le à tout moment. Le lien partage uniquement un instantané en lecture seule.</p>
+                                        </div>
+                                    </section>
+                                    <section>
+                                        <span class="homewise-guide-step">8</span>
+                                        <div>
+                                            <h3>Utiliser JC</h3>
+                                            <p>JC est disponible uniquement pour un compte Prime vérifié. Demandez-lui si vous pouvez acheter, comment évolue votre rythme ou quelles échéances arrivent.</p>
+                                        </div>
+                                    </section>
+                                    <section>
+                                        <span class="homewise-guide-step">9</span>
+                                        <div>
+                                            <h3>Mode sombre et installation</h3>
+                                            <p>Utilisez le bouton Sombre/Clair en haut. Sur Android, iPhone ou ordinateur, utilisez la fenêtre navigateur pour installer HomeWise sur l’écran d’accueil.</p>
+                                        </div>
+                                    </section>
+                                    <section>
+                                        <span class="homewise-guide-step">10</span>
+                                        <div>
+                                            <h3>Sécurité et dépannage</h3>
+                                            <p>Protégez votre mot de passe et votre PIN. En cas d’anomalie, lancez la Réparation générale automatique depuis Compte puis synchronisez vos données.</p>
+                                        </div>
+                                    </section>
+                                    <section>
+                                        <span class="homewise-guide-step">11</span>
+                                        <div>
+                                            <h3>Passer au compte Prime</h3>
+                                            <p>Prime coûte 0,99 USD par mois. Paie uniquement via M-Pesa au +243 830 706 325, puis saisis la référence de transaction dans Compte. L’activation est vérifiée manuellement; actualise ensuite ton statut. Ne communique jamais ton PIN Mobile Money ni un code OTP.</p>
+                                        </div>
+                                    </section>
+                                    <section>
+                                        <span class="homewise-guide-step">12</span>
+                                        <div>
+                                            <h3>Protéger mes données</h3>
+                                            <p>Un lien Parent donne accès à un instantané en lecture seule : partage-le uniquement avec une personne de confiance et révoque-le si nécessaire. Les exports JSON/CSV peuvent contenir des informations financières; conserve-les dans un endroit privé.</p>
+                                        </div>
+                                    </section>
+                                    <section>
+                                        <span class="homewise-guide-step">13</span>
+                                        <div>
+                                            <h3>Utiliser HomeWise hors ligne</h3>
+                                            <p>Les opérations restent sur cet appareil lorsque le réseau est indisponible. Au retour de la connexion, vérifie la synchronisation et la file d’attente. Avant de changer ou d’effacer un appareil, exporte tes données et confirme que la sauvegarde est à jour.</p>
+                                        </div>
+                                    </section>
+                                </div>
+                        </details>
+
+                        <div class="account-settings-grid">
+                        <section class="account-settings-group" aria-labelledby="profile-settings-title">
+                        <h3 id="profile-settings-title" class="account-settings-title">Compte actif et statut académique</h3>
                         <div class="soft-panel">
                             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                                 <label for="account-switcher" class="field-label" style="margin:0;">Compte actif</label>
@@ -772,16 +827,42 @@
                             <select id="account-switcher" class="field-input" style="font-weight:600;"></select>
                             <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
                                 <div style="font-size:12px;">
-                                    <span style="color:var(--text-muted);">Statut : </span>
+                                    <span style="color:var(--text-muted);">Statut académique : </span>
                                     <strong id="drawer-verify-status">vérifié</strong>
                                 </div>
                                 <div style="display:flex; gap:6px;">
                                     <button id="btn-verify-student" type="button" class="btn btn-primary btn-sm">Vérifier statut</button>
                                     <button id="btn-renew-year" type="button" class="btn btn-secondary btn-sm">Renouveler année</button>
+                                    <button id="btn-enable-notifications" type="button" class="btn btn-soft btn-sm">Activer les rappels</button>
                                 </div>
                             </div>
                         </div>
+                        </section>
 
+                        <section class="account-settings-group account-settings-group--prime" aria-labelledby="prime-settings-title">
+                            <div class="account-settings-group-header">
+                                <div>
+                                    <h3 id="prime-settings-title" class="account-settings-title">Compte Prime</h3>
+                                    <p class="card-caption">Statut et demande d’activation</p>
+                                </div>
+                                <strong id="pro-status-badge" class="status-pill">Gratuit</strong>
+                            </div>
+                            <p class="card-caption"><strong>Tarif :</strong> 0,99 USD par mois. <strong>Paiement M-Pesa uniquement :</strong> +243 830 706 325. Après paiement, saisis la référence de transaction; l’activation Prime est vérifiée manuellement. Ne partage jamais ton PIN ni un code OTP.</p>
+                            <form id="pro-request-form" class="form-stack">
+                                <div>
+                                    <label for="pro-transaction-reference" class="field-label">Référence de transaction M-Pesa</label>
+                                    <input id="pro-transaction-reference" class="field-input" type="text" minlength="4" maxlength="120" required />
+                                </div>
+                                <div class="grid-2 always-two">
+                                    <button id="btn-upgrade-pro" type="submit" class="btn btn-primary btn-sm touch-min">Envoyer la demande Prime</button>
+                                    <button id="btn-refresh-pro" type="button" class="btn btn-soft btn-sm touch-min">Actualiser statut Prime</button>
+                                </div>
+                            </form>
+                            <p id="pro-request-status" class="card-caption" style="margin:0;"></p>
+                        </section>
+
+                        <section class="account-settings-group" aria-labelledby="account-form-title">
+                        <h3 id="account-form-title" class="account-settings-title">Profil étudiant</h3>
                         <form id="account-form" class="form-stack">
                             <strong style="font-size:12.5px;">Créer un compte étudiant ou modifier le profil</strong>
                             <div class="grid-2 sm-two">
@@ -811,28 +892,19 @@
                                 </div>
                                 <div>
                                     <label for="acc-pin" class="field-label">Nouveau PIN (4 chiffres)</label>
-                                    <input id="acc-pin" class="field-input tabular-nums" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Laisser vide pour garder" />
+                                    <input id="acc-pin" class="field-input tabular-nums" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Vide pour modifier; requis à la création" />
                                 </div>
                             </div>
-                            <div style="display:flex; gap:8px;">
+                            <div class="account-action-buttons">
                                 <button type="submit" name="mode" value="create" class="btn btn-primary btn-sm touch-min" style="flex:1;">Créer ce compte étudiant</button>
                                 <button type="submit" name="mode" value="update" class="btn btn-soft btn-sm touch-min">Enregistrer profil</button>
                             </div>
                         </form>
+                        </section>
 
-                        <div style="padding-top:12px; border-top:1px solid var(--border);" class="form-stack">
-                            <strong style="font-size:12.5px;">Synchronisation cloud sécurisée</strong>
-                            <label class="cloud-consent-row" for="cloud-sync-consent">
-                                <input id="cloud-sync-consent" type="checkbox" />
-                                <span>
-                                    <strong>J’autorise l’envoi de ce compte vers le stockage AWS chiffré.</strong>
-                                    <small>La synchronisation envoie mes coordonnées, soldes, dépenses, rappels et paramètres à l’aide de mon adresse e-mail vérifiée. Le mot de passe local, le PIN et leurs empreintes sont exclus. Décochez pour arrêter les prochains envois; les données déjà transférées restent stockées jusqu’à leur suppression par le propriétaire.</small>
-                                </span>
-                            </label>
-                        </div>
-
-                        <div style="padding-top:12px; border-top:1px solid var(--border);" class="form-stack">
-                            <strong style="font-size:12.5px;">Repères monétaires &amp; rythme hebdomadaire</strong>
+                        <section class="account-settings-group" aria-labelledby="budget-settings-title">
+                        <h3 id="budget-settings-title" class="account-settings-title">Budget et rythme</h3>
+                        <div class="form-stack">
                             <div class="grid-2 always-two">
                                 <div>
                                     <label for="setting-currency" class="field-label">Devise de référence</label>
@@ -856,17 +928,62 @@
                                     <input id="setting-week-days" class="field-input tabular-nums" type="number" inputmode="numeric" min="1" max="14" step="1" />
                                 </div>
                             </div>
-                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                            <div class="account-settings-actions">
                                 <span id="last-sync-label" class="card-caption tabular-nums" style="margin:0;">Dernière synchro : Jamais</span>
                                 <button id="btn-save-settings" type="button" class="btn btn-primary btn-sm touch-min">Appliquer les repères</button>
                             </div>
+                        </div>
+                        </section>
+
+                        <section class="account-settings-group" aria-labelledby="sharing-settings-title">
+                        <h3 id="sharing-settings-title" class="account-settings-title">Partage Parent / Tuteur</h3>
+                        <p class="card-caption">Lien privé en lecture seule, valable 30 jours et révocable.</p>
+                            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                                <button id="btn-generate-parent-link" type="button" class="btn btn-primary btn-sm touch-min">Générer lien de suivi</button>
+                                <button id="btn-revoke-parent-link" type="button" class="btn btn-danger-outline btn-sm touch-min">Révoquer le lien</button>
+                                <button id="btn-share-statement-whatsapp" type="button" class="btn btn-soft btn-sm touch-min">Envoyer le Relevé PDF sur WhatsApp</button>
+                            </div>
+                            <input id="parent-share-url" class="field-input tabular-nums hidden" type="url" readonly aria-label="Lien de suivi Parent / Tuteur" />
+                            <p id="parent-share-status" class="card-caption" style="margin:0;"></p>
+                        </section>
                         </div>
                     </section>
                 </div>
             </main>
 
-            <footer class="app-footer tabular-nums">HomeWise Pro V18 • RDC</footer>
+            <footer class="app-footer tabular-nums">HomeWise • RDC</footer>
         </div>
+
+        <button id="jc-assistant-launcher" type="button" class="jc-launcher hidden" aria-label="Ouvrir JC, assistante HomeWise" aria-expanded="false">
+            <span class="jc-launcher-mark">JC</span>
+            <span>Demander à JC</span>
+        </button>
+
+        <aside id="jc-assistant-panel" class="jc-panel hidden" aria-label="Assistant JC" aria-live="polite">
+            <header class="jc-panel-header">
+                <div class="jc-assistant-identity">
+                    <span class="jc-launcher-mark">JC</span>
+                    <div>
+                        <strong>JC</strong>
+                        <small>Assistante budgétaire Jécolia</small>
+                    </div>
+                </div>
+                <button id="jc-assistant-close" type="button" class="btn btn-soft btn-sm" aria-label="Fermer JC">×</button>
+            </header>
+            <div id="jc-assistant-messages" class="jc-messages">
+                <div class="jc-message jc-message--assistant">Bonjour, je suis JC. Comment puis-je vous aider avec votre budget aujourd’hui ?</div>
+            </div>
+            <div class="jc-quick-actions" aria-label="Suggestions JC">
+                <button type="button" class="jc-quick" data-jc-question="Puis-je acheter quelque chose aujourd’hui ?">Puis-je acheter ?</button>
+                <button type="button" class="jc-quick" data-jc-question="Analyse mon rythme budgétaire">Analyser mon rythme</button>
+                <button type="button" class="jc-quick" data-jc-question="Quelles sont mes prochaines échéances ?">Mes échéances</button>
+            </div>
+            <form id="jc-assistant-form" class="jc-composer">
+                <label for="jc-assistant-input" class="sr-only">Votre question à JC</label>
+                <input id="jc-assistant-input" class="field-input" type="text" autocomplete="off" maxlength="240" placeholder="Écrire à JC…" />
+                <button type="submit" class="btn btn-primary btn-sm">Envoyer</button>
+            </form>
+        </aside>
 
         <nav id="official-bottom-nav" aria-label="Navigation principale HomeWise" class="hidden bottom-nav safe-bottom">
             <div class="bottom-nav-inner">
@@ -892,6 +1009,10 @@
                     <span>Rappels</span>
                     <span id="nav-reminders-badge" class="hidden nav-badge tabular-nums">0</span>
                 </button>
+                <button type="button" data-nav-tab="jc" class="bottom-nav-btn nav-item-btn touch-min">
+                    <span class="jc-nav-mark" aria-hidden="true">JC</span>
+                    <span>JC</span>
+                </button>
                 <button type="button" data-nav-tab="compte" class="bottom-nav-btn nav-item-btn touch-min">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
@@ -907,8 +1028,6 @@
     <script src="assets/js/storage.js"></script>
     <script src="assets/js/self-heal.js"></script>
     <script src="assets/js/charts.js"></script>
-    <script src="assets/js/ads-update-queue.js"></script>
-    <script src="assets/js/cloud-auth.js"></script>
     <script src="assets/js/app.js"></script>
 </body>
 

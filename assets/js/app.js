@@ -1671,6 +1671,9 @@
                     showPortalFeedback(apiResult.data.error || 'Ce compte existe déjà.', 'error');
                     return;
                 }
+                if (apiResult.status === 404 || apiResult.status === 405) {
+                    throw new Error('API_UNAVAILABLE');
+                }
                 if (apiResult.status === 503) throw new Error('API_DATABASE_UNAVAILABLE');
                 if (!apiResult.ok) {
                     showPortalFeedback(apiResult.data.error || 'Création du compte impossible.', 'error');

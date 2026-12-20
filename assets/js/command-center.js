@@ -545,9 +545,14 @@
             await refresh();
         })
         .catch((error) => {
-            setNotice(resetReady
-                ? `${error.message} Déployez le backend AWS et runtime-config.json pour activer le centre.`
-                : `${error.message} Fermez les autres onglets HomeWise puis rechargez pour terminer la remise à zéro.`,
+            if (!resetReady) {
+                setNotice(`${error.message} Fermez les autres onglets HomeWise puis rechargez pour terminer la remise à zéro.`, 'error');
+                return;
+            }
+            const configMissing = /not configured|configuration is incomplete/i.test(error.message);
+            setNotice(configMissing
+                ? 'Centre en mode présentation : son authentification propriétaire et ses données cloud ne sont pas configurées.'
+                : error.message,
             'error');
         });
 })();

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'homewise-pro-v18';
+const CACHE_NAME = 'shungumoney001-v1';
 const ASSETS = [
   './',
   './index.html',

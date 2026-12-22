@@ -2153,7 +2153,13 @@ function createAccountData(opts = {}) {
 
             const candidates = Storage.findAccountsByIdentifier(root.accounts, identifierRaw);
             if (!candidates.length) {
-                showPortalFeedback('Aucun compte local sur cet appareil. Crée un compte ici ou reconnecte le serveur HomeWise.', 'error');
+                if (isPackagedApp()) {
+                    setPortalPane(1);
+                    showPortalFeedback('Aucun compte local sur cet appareil. Le formulaire est ouvert pour créer un compte local; le serveur est nécessaire pour Prime et la synchronisation.', 'warning');
+                    document.getElementById('reg-name')?.focus();
+                } else {
+                    showPortalFeedback('Aucun compte local sur cet appareil. Crée un compte ici ou reconnecte le serveur HomeWise.', 'error');
+                }
                 return;
             }
             const authenticated = [];

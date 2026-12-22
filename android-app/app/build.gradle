@@ -10,8 +10,8 @@ android {
         applicationId 'cd.homewise.budget'
         minSdk 24
         targetSdk 35
-        versionCode 20
-        versionName '1.9.1'
+        versionCode 21
+        versionName '1.9.2'
     }
 
     sourceSets {
@@ -22,7 +22,7 @@ android {
 tasks.register('syncHomeWiseWeb', Sync) {
     from(rootProject.projectDir.parentFile) {
         exclude '.git/**', '.codacy/**', '.github/**', '.vscode/**', '.env', '.env.*'
-        exclude 'android-app/**', 'node_modules/**', 'backups/**', 'test/**', '*.log'
+        exclude 'android-app/**', 'node_modules/**', 'backups/**', 'test/**', 'dist/**', 'coverage/**', 'build/**', '.gradle/**', '*.log'
         exclude 'server.js', 'setup-admin.js', 'backup-db.js', 'restore-db.js', 'admin-demo.html'
         exclude 'package.json', 'package-lock.json', 'README.md', 'LISEZ-MOI.txt'
     }

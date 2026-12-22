@@ -40,6 +40,10 @@
         return typeof key === 'string' && key.length > 0 && !DANGEROUS_KEYS.has(key);
     }
 
+    function isPackagedApp() {
+        return window.location.protocol === 'file:' || window.location.hostname === 'appassets.androidplatform.net';
+    }
+
     window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
         deferredInstallPrompt = e;
@@ -321,6 +325,7 @@ function createAccountData(opts = {}) {
                 : 'en_attente',
 
         isSynced: Boolean(opts.isSynced),
+        localOnly: opts.localOnly === true,
 
         updatedAt: nowIso,
 
@@ -2084,8 +2089,12 @@ function createAccountData(opts = {}) {
             }
 
             try {
+                if (isPackagedApp()) throw new Error('LOCAL_ONLY_APP');
                 const apiResult = await postApi('/api/v1/login', { contact: identifierRaw, password, pin });
                 if (apiResult.status === 401) {
+                    const hasLocalOnlyProfile = Storage.findAccountsByIdentifier(root.accounts, identifierRaw)
+                        .some((account) => account.localOnly === true);
+                    if (hasLocalOnlyProfile) throw new Error('LOCAL_ONLY_ACCOUNT');
                     showPortalFeedback('Identifiant, mot de passe ou PIN incorrect.', 'error');
                     return;
                 }
@@ -2144,7 +2153,7 @@ function createAccountData(opts = {}) {
 
             const candidates = Storage.findAccountsByIdentifier(root.accounts, identifierRaw);
             if (!candidates.length) {
-                showPortalFeedback('Serveur indisponible : aucun compte hors ligne trouvé sur cet appareil.', 'error');
+                showPortalFeedback('Aucun compte local sur cet appareil. Crée un compte ici ou reconnecte le serveur HomeWise.', 'error');
                 return;
             }
             const authenticated = [];
@@ -2198,8 +2207,10 @@ function createAccountData(opts = {}) {
             const newUuid = Storage.generateUuid();
             const finalMatricule = rawMatricule;
             let remoteUser = null;
+            let localOnly = isPackagedApp();
 
             try {
+                if (localOnly) throw new Error('LOCAL_ONLY_APP');
                 const apiResult = await postApi('/api/v1/register', {
                     name: rawName,
                     contact: rawContact,
@@ -2222,8 +2233,7 @@ function createAccountData(opts = {}) {
                 remoteUser = apiResult.data.user;
                 setAuthToken(apiResult.data.token);
             } catch (_) {
-                showPortalFeedback('Inscription suspendue : le serveur doit vérifier que le contact et le matricule ne sont pas déjà utilisés.', 'error');
-                return;
+                localOnly = true;
             }
 
             const authSalt = Storage.generateSalt();
@@ -2239,6 +2249,7 @@ function createAccountData(opts = {}) {
                 matricule: remoteUser?.matricule || finalMatricule,
                 verificationStatus: remoteUser?.academicStatus || 'en_attente',
                 isSynced: false,
+                localOnly,
                 currency,
                 rate
             });
@@ -2246,13 +2257,17 @@ function createAccountData(opts = {}) {
             if (newAccount.isPro) verifiedPrimeAccountId = newAccount.studentId;
 
             root.accounts[newAccount.studentId] = newAccount;
-            enqueueSyncOperation(newAccount, 'student_registration', {
-                studentId: newAccount.studentId,
-                matricule: newAccount.matricule
-            });
+            if (!localOnly) {
+                enqueueSyncOperation(newAccount, 'student_registration', {
+                    studentId: newAccount.studentId,
+                    matricule: newAccount.matricule
+                });
+            }
             saveRootState();
             setPortalPane(0);
-            enterOfficialWorkspace(newAccount, `Compte créé pour ${rawName}.`);
+            enterOfficialWorkspace(newAccount, localOnly
+                ? 'Compte créé sur cet appareil. Active le serveur pour la synchronisation et Prime.'
+                : `Compte créé pour ${rawName}.`);
         });
 
         on('btn-validate-day', 'click', () => {

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Suivi Parent / Tuteur — HomeWise</title>
+    <link rel="stylesheet" href="./assets/css/styles.css">
+</head>
+<body>
+    <main style="max-width:680px; margin:24px auto; padding:16px;">
+        <section class="app-card">
+            <h1 class="card-title">Suivi Parent / Tuteur</h1>
+            <p class="card-caption">Consultation en lecture seule · instantané créé par l’étudiant</p>
+            <p id="parent-message" class="card-caption" role="status">Chargement du suivi…</p>
+            <div id="parent-report" class="hidden">
+                <h2 id="parent-student" class="card-title"></h2>
+                <p id="parent-school" class="card-caption"></p>
+                <div class="grid-2 always-two" style="padding-top:12px;">
+                    <div class="stat-tile stat-tile--mint">
+                        <span class="stat-tile-label">Disponible cette semaine</span>
+                        <strong id="parent-available" class="stat-tile-value"></strong>
+                    </div>
+                    <div class="stat-tile stat-tile--peach">
+                        <span class="stat-tile-label">Dépenses de la période</span>
+                        <strong id="parent-spent" class="stat-tile-value"></strong>
+                    </div>
+                </div>
+                <p id="parent-rhythm" class="card-caption"></p>
+                <h2 class="card-title" style="padding-top:12px;">Mouvements récents</h2>
+                <div id="parent-entries" class="form-stack"></div>
+                <p id="parent-generated" class="card-caption"></p>
+            </div>
+        </section>
+    </main>
+    <script src="./assets/js/api-config.js" defer></script>
+    <script src="./assets/js/parent.js" defer></script>
+</body>
+</html>

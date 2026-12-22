@@ -10,6 +10,9 @@ node_modules/
 coverage/
 dist/
 build/
+android-app/.gradle-home/
+android-app/.gradle/
+android-app/build/
 
 # Journaux et fichiers temporaires
 npm-debug.log*

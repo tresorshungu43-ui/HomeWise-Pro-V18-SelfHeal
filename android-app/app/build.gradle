@@ -21,7 +21,7 @@ android {
 
 tasks.register('syncHomeWiseWeb', Sync) {
     from(rootProject.projectDir.parentFile) {
-        exclude '.git/**', '.codacy/**', '.github/**', '.vscode/**', '.env', '.env.*', '!.env.example'
+        exclude '.git/**', '.codacy/**', '.github/**', '.vscode/**', '.env', '.env.*'
         exclude 'android-app/**', 'node_modules/**', 'backups/**', 'test/**', '*.log'
         exclude 'server.js', 'setup-admin.js', 'backup-db.js', 'restore-db.js', 'admin-demo.html'
         exclude 'package.json', 'package-lock.json', 'README.md', 'LISEZ-MOI.txt'

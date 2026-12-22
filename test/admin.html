@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Centre de commande — HomeWise Admin</title>
+  <style>
+    :root {
+      --bg: #07132e;
+      --sidebar-bg: #050f24;
+      --panel: #0a1c44;
+      --card: #060b14;
+      --border: rgba(255, 255, 255, 0.14);
+      --text: #f5f7ff;
+      --muted: #b6c6e8;
+      --accent: #3b82f6;
+      --cert: #1d9bf0;
+      --ok: #22c55e;
+      --warn: #eab308;
+      --err: #fb7185;
+      --prod-bg: #4c1d3d;
+      --prod-border: #db2777;
+      --sandbox-bg: #134e4a;
+      --sandbox-border: #14b8a6;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background:
+        radial-gradient(900px 420px at 15% -10%, rgba(59, 130, 246, 0.24), transparent 60%),
+        radial-gradient(700px 380px at 90% 0%, rgba(29, 155, 240, 0.16), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 20px;
+      background: rgba(5, 15, 36, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+
+    .brand-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand-mark {
+      width: 30px; height: 30px; border-radius: 9px;
+      background: linear-gradient(135deg, var(--accent), var(--cert));
+      display: grid; place-items: center; font-weight: 800; font-size: 12px; color: #fff;
+    }
+    .badge-env {
+      font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; letter-spacing: 0.05em;
+      border: 1px solid var(--prod-border); background: var(--prod-bg); color: #fbcfe8;
+    }
+    .badge-env.sandbox { border-color: var(--sandbox-border); background: var(--sandbox-bg); color: #ccfbf1; }
+
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    select, input, button, textarea {
+      background: #0d1933; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 12px; font-size: 13px;
+    }
+    button { cursor: pointer; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+    button:hover { border-color: rgba(147, 197, 253, 0.55); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.cert { background: var(--cert); border-color: var(--cert); color: #fff; }
+    button.danger { background: rgba(190, 24, 93, 0.28); border-color: #f472b6; color: #ffe4e6; }
+    button.ghost { background: transparent; }
+    button.sm { padding: 5px 9px; font-size: 12px; }
+
+    .badge-svg { width: 15px; height: 15px; flex-shrink: 0; }
+
+    .shell { display: grid; grid-template-columns: 245px 1fr; min-height: calc(100vh - 58px); }
+    .sidebar { background: var(--sidebar-bg); border-right: 1px solid var(--border); padding: 16px 12px; }
+    .nav-group-title { font-size: 11px; text-transform: uppercase; color: var(--muted); padding: 12px 10px 6px; letter-spacing: 0.06em; }
+    .nav-btn {
+      width: 100%; display: flex; justify-content: space-between; align-items: center;
+      background: transparent; border: 1px solid transparent; margin-bottom: 4px; padding: 9px 10px; text-align: left;
+    }
+    .nav-btn.active { background: rgba(59, 130, 246, 0.22); border-color: rgba(96, 165, 250, 0.65); }
+    .org-box { margin-top: 20px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255,255,255,0.04); font-size: 12px; }
+
+    .main { padding: 20px; display: flex; flex-direction: column; gap: 18px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 4px; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .kpi-label { font-size: 12px; color: var(--muted); }
+    .kpi-value { font-size: 25px; font-weight: 800; margin: 6px 0 2px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .dot-warn { background: var(--warn); }
+
+    .ring { width: 44px; height: 44px; border-radius: 50%; background: conic-gradient(var(--accent) var(--pct, 0%), rgba(255,255,255,0.14) 0); display: grid; place-items: center; flex-shrink: 0; }
+    .ring-inner { width: 32px; height: 32px; border-radius: 50%; background: var(--card); display: grid; place-items: center; font-size: 10px; color: var(--muted); }
+
+    .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+    .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+
+    .models-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; }
+    .model-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; }
+    .model-card.selected { border-color: #60a5fa; box-shadow: 0 0 0 1px #60a5fa; }
+    .pill-new { font-size: 10px; background: rgba(59, 130, 246, 0.25); color: #bfdbfe; padding: 2px 6px; border-radius: 999px; margin-left: 6px; }
+
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .filters input { flex: 1 1 220px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .scope-chip { display: inline-block; background: rgba(255,255,255,0.08); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; font-size: 11px; margin: 1px; }
+    .status-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+    .st-active { background: rgba(34,197,94,0.2); color: #86efac; }
+    .st-trial { background: rgba(59,130,246,0.25); color: #93c5fd; }
+    .st-cert { background: rgba(29,155,240,0.25); color: #bae6fd; }
+    .st-revoked, .st-suspended { background: rgba(251,113,133,0.2); color: #fda4af; }
+    .st-expired { background: rgba(234,179,8,0.2); color: #fde047; }
+
+    .audit-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+    .audit-item { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .view-hidden, .hidden { display: none !important; }
+    .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+    .jc-response { background: #050a16; border: 1px solid rgba(96,165,250,0.45); border-radius: 10px; padding: 12px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
+
+    .saved-layout { display: grid; grid-template-columns: 1.6fr 0.7fr; gap: 12px; }
+    .saved-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+    .saved-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+
+    .toast-region { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: flex; flex-direction: column; gap: 8px; }
+    .toast { background: #0f172a; border: 1px solid #60a5fa; color: var(--text); padding: 10px 14px; border-radius: 10px; font-size: 13px; }
+    dialog { background: #0b1630; color: var(--text); border: 1px solid var(--border); border-radius: 14px; padding: 18px; max-width: 540px; width: 92%; }
+    textarea { width: 100%; min-height: 90px; background: #050a16; margin: 8px 0; }
+    .secret-box { background: #050a16; border: 1px solid #22c55e; padding: 10px; border-radius: 8px; font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; margin: 10px 0; white-space: pre-wrap; }
+
+    @media (max-width: 900px) {
+      .shell { grid-template-columns: 1fr; }
+      .sidebar { border-right: none; border-bottom: 1px solid var(--border); }
+      .saved-layout { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <svg style="display:none" aria-hidden="true">
+    <symbol id="prime-badge" viewBox="0 0 24 24">
+      <path fill="#1d9bf0" d="M22.25 12c0-1.43-.88-2.67-2.19-3.34.46-1.39.2-2.9-.81-3.91s-2.52-1.27-3.91-.81c-.66-1.31-1.91-2.19-3.34-2.19s-2.67.88-3.33 2.19c-1.4-.46-2.91-.2-3.92.81s-1.26 2.52-.8 3.91c-1.31.67-2.2 1.91-2.2 3.34s.89 2.67 2.2 3.34c-.46 1.39-.21 2.9.8 3.91s2.52 1.26 3.91.81c.67 1.31 1.91 2.19 3.34 2.19s2.68-.88 3.34-2.19c1.39.45 2.9.2 3.91-.81s1.27-2.52.81-3.91c1.31-.67 2.19-1.91 2.19-3.34zm-11.71 4.2L6.8 12.46l1.41-1.42 2.33 2.33 5.19-5.2 1.41 1.42-6.6 6.61z"/>
+    </symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="brand-row">
+      <span class="brand-mark">HW</span>
+      <strong>HomeWise · Centre de commande </strong>
+      <span id="envBadge" class="badge-env">DÉMO LOCALE</span>
+    </div>
+    <div class="controls">
+      <select id="envSelect" aria-label="Environnement">
+        <option value="live" selected>Démo locale</option>
+        <option value="test">Sandbox (test)</option>
+      </select>
+      <select id="windowSelect" aria-label="Fenêtre temporelle">
+        <option value="1h" selected>Dernière heure</option>
+        <option value="24h">24 heures</option>
+        <option value="7d">7 jours</option>
+      </select>
+      <button id="refreshBtn" class="ghost">Actualiser</button>
+      <button id="certifyBulkBtn" class="cert">
+        <svg class="badge-svg"><use href="#prime-badge"></use></svg>
+        Certifier éligibles
+      </button>
+      <button id="openPlaygroundBtn" class="ghost">Essayer une requête</button>
+      <button id="openPrimeModalBtn" class="ghost">+ Compte Prime</button>
+      <button id="openKeyModalBtn" class="primary">+ Nouvelle clé API</button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar" aria-label="Navigation principale">
+      <button class="nav-btn active" data-view="dashboard">Tableau de bord <span>›</span></button>
+      <div class="nav-group-title">Développement</div>
+      <button class="nav-btn" data-view="jc">JC Assistante <span>›</span></button>
+      <button class="nav-btn" data-view="playground">Messages <span>›</span></button>
+      <button class="nav-btn" data-view="models">Agents &amp; modèles <span>›</span></button>
+      <button class="nav-btn" data-view="saved">Saved &amp; Collections <span>›</span></button>
+      <button class="nav-btn" data-view="device">Télémétrie Appareil <span>›</span></button>
+      <button class="nav-btn" data-view="releases">Mises à jour (OTA) <span>›</span></button>
+      <button class="nav-btn" data-view="audit">Ressources &amp; Audit <span>›</span></button>
+      <div class="nav-group-title">Organisation</div>
+      <button class="nav-btn" data-view="prime">Comptes Prime <span>›</span></button>
+      <button class="nav-btn" data-view="students">Étudiants &amp; Sécurité <span>›</span></button>
+      <button class="nav-btn" data-view="keys">Clés &amp; Webhooks <span>›</span></button>
+      <button class="nav-btn" data-view="billing">Dépenses et utilisation <span>›</span></button>
+      <button class="nav-btn" data-view="clients">Clients <span>›</span></button>
+      <button class="nav-btn" data-view="settings">Paramètres <span>›</span></button>
+      <div class="org-box">
+        <div><strong>13</strong></div>
+        <div style="color:var(--muted)">13's Individual Org · V22</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="panel" role="note" style="border-color:rgba(234,179,8,.45);background:rgba(120,80,0,.12);">
+        <strong>Prototype local — données de démonstration</strong>
+        <div style="font-size:12px;color:var(--muted);margin-top:4px;">Les actions sont simulées dans le navigateur et stockées localement. Aucun service de production, paiement, certification officielle ou backend n’est connecté par ce fichier seul.</div>
+      </div>
+      <div data-views="dashboard">
+        <section class="kpi-grid">
+          <div class="card"><div class="kpi-label">Requêtes API</div><div class="kpi-value" id="kpiRequests">8 892</div><div class="kpi-sub"><span class="dot dot-warn"></span> p95: 64 ms</div></div>
+          <div class="card"><div class="kpi-label">Comptes Prime certifiés</div><div class="kpi-value" id="kpiPrimeActive">0</div><div class="kpi-sub" id="kpiPrimeMrr">MRR estimé : 0,00 $US</div></div>
+          <div class="card"><div class="kpi-label">Clés actives</div><div class="kpi-value" id="kpiActiveKeys">0</div><div class="kpi-sub" id="kpiExpiring">0 expirent &lt; 7j</div></div>
+          <div class="card"><div class="kpi-label">JC · Moteur actif</div><div class="kpi-value" id="kpiJcEngine" style="font-size:20px;">Auto · Gemini</div><div class="kpi-sub" id="syncTime">Synchro: --:--:--</div></div>
+        </section>
+      </div>
+
+      <div data-views="dashboard,device">
+        <section class="panel">
+          <div class="panel-head">
+            <h3 style="margin:0;">Supervision live — App étudiante</h3>
+            <div class="row-actions">
+              <button id="bridgeSyncAllBtn" class="ghost sm">Demander synchro</button>
+              <button id="bridgeRepairBtn" class="ghost sm">Auto-réparation</button>
+            </div>
+          </div>
+          <div class="form-grid" style="margin-bottom:10px;">
+            <input id="bridgeDirectiveMsg" type="text" placeholder="Directive / message vers l'étudiant sélectionné…" />
+            <button id="bridgeSendNoticeBtn" class="primary sm">Envoyer directive</button>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr><th>Étudiant</th><th>Budget / Rythme</th><th>Matelas</th><th>Défi</th><th>Réseau / File</th><th>Prime Bridge</th></tr>
+              </thead>
+              <tbody id="bridgeTbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <div data-views="dashboard,jc">
+        <section class="panel" id="jc-panel">
+          <div class="panel-head">
+            <h3 style="margin:0;">JC · Assistante précise, anticipatif &amp; multi-ressources</h3>
+            <div class="row-actions">
+              <button id="jcToggleBtn" class="primary">Actif</button>
+              <button id="jcSpeakBtn" class="ghost">Lire à voix haute</button>
+              <button id="jcRunAnticipationBtn" class="ghost">Analyser &amp; anticiper</button>
+            </div>
+          </div>
+<section id="tab-profile" class="panel hidden">
+  <strong>Profil de modification (Gérant authentifié)</strong>
+  <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;">
+    <div>
+      <label for="prof-name">Nom affiché</label>
+      <input id="prof-name" type="text" placeholder="Ex. Pierre-Trésor" />
+    </div>
+    <div>
+      <label for="prof-role">Rôle</label>
+      <input id="prof-role" type="text" placeholder="Ex. Gérant Principal" />
+    </div>
+    <div>
+      <label for="prof-scope">Habilitation</label>
+      <select id="prof-scope">
+        <option value="full_write">Lecture + Certification + Directives</option>
+        <option value="prime_only">Certification Prime uniquement</option>
+        <option value="audit_read">Lecture &amp; Audit seul</option>
+      </select>
+    </div>
+  </div>
+  <div class="actions" style="margin-top:10px;">
+    <button id="btn-save-profile" type="button" class="primary">Enregistrer le profil</button>
+    <span id="prof-fp-badge" class="pill">Passeport #—</span>
+  </div>
+</section>
+          <div class="form-grid" style="margin-bottom:12px;">
+            <select id="jcRoutingMode" aria-label="Mode de routage JC">
+              <option value="auto" selected>Auto (routage intelligent)</option>
+              <option value="consensus">Double avis (critique)</option>
+              <option value="fast">Éco / Rapide</option>
+            </select>
+            <select id="jcPrimaryEngine" aria-label="Moteur principal">
+              <option value="gemini" selected>Gemini (contexte &amp; outils)</option>
+              <option value="claude">Claude (nuance &amp; code)</option>
+              <option value="gpt">Ultra GPT (raisonnement &amp; synthèse)</option>
+            </select>
+            <select id="jcFallbackEngine" aria-label="Moteur de secours">
+              <option value="claude" selected>Fallback : Claude</option>
+              <option value="gpt">Fallback : Ultra GPT</option>
+              <option value="gemini">Fallback : Gemini</option>
+            </select>
+            <select id="jcAudioMode" aria-label="Mode audio JC">
+              <option value="base64">Audio Base64 + STT</option>
+              <option value="text">Texte uniquement</option>
+            </select>
+          </div>
+
+          <div class="form-grid" style="margin-bottom:12px;">
+            <input id="jcEndpoint" type="url" placeholder="Endpoint backend JC (ex. /api/jc/ask)" />
+            <input id="jcPollSec" type="number" min="5" max="120" value="15" aria-label="Polling (secondes)" />
+            <button id="jcSaveBtn" class="ghost">Enregistrer config JC</button>
+            <button id="jcPushMsgBtn" class="ghost">Message proactif</button>
+          </div>
+
+          <textarea id="jcPromptInput" placeholder="Demande à JC un arbitrage, une anticipation ou une certification Prime..."></textarea>
+          <div class="row-actions" style="margin-bottom:12px;">
+            <button id="jcAskBtn" class="primary">Consulter JC</button>
+            <button id="jcPollBtn" class="ghost">Tester polling</button>
+          </div>
+
+          <div id="jcResponseBox" class="jc-response" style="margin-bottom:12px;">JC en veille : prêt à croiser Gemini, Claude et Ultra GPT selon l'état réel de la console.</div>
+
+          <div class="kpi-label" style="margin-bottom:6px;">Anticipations actives</div>
+          <ul class="audit-list" id="jcAnticipationList" style="margin-bottom:12px;"></ul>
+
+          <div class="kpi-label" style="margin-bottom:6px;">File proactive &amp; polling</div>
+          <ul class="audit-list" id="jcQueueList"></ul>
+        </section>
+      </div>
+
+      <div data-views="dashboard,prime">
+        <section class="panel">
+          <div class="panel-head">
+            <h3 style="margin:0;">Comptes Prime &amp; Certification (synchronisé App)</h3>
+            <button id="openPrimeModalBtn2" class="primary">+ Ajouter un compte Prime</button>
+          </div>
+          <div class="filters">
+            <input id="primeSearch" type="search" placeholder="Rechercher par email, nom ou ID étudiant..." />
+            <select id="primeStatusFilter" aria-label="Filtrer statut Prime">
+              <option value="">Tous statuts</option>
+              <option value="active">Actif</option>
+              <option value="pending">En attente app</option>
+              <option value="trial">Essai</option>
+              <option value="suspended">Suspendu</option>
+              <option value="expired">Expiré</option>
+            </select>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr><th>Membre</th><th>ID Étudiant</th><th>Score</th><th>Palier</th><th>Statut</th><th>Renouvellement</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="primeTbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <div data-views="saved">
+        <section class="panel">
+          <div class="panel-head">
+            <h3 style="margin:0;">Saved for later &amp; Collections</h3>
+            <button id="addCollectionBtn" class="primary">+ Nouvelle collection</button>
+          </div>
+          <div class="saved-layout">
+            <div id="savedGrid" class="saved-grid"></div>
+            <div class="card" style="gap:8px;">
+              <strong>Collections</strong>
+              <div id="collectionsList" class="row-actions"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div data-views="device">
+        <section class="panel">
+          <div class="panel-head"><h3 style="margin:0;">Profil matériel de référence (Device Info)</h3></div>
+          <div class="kpi-grid">
+            <div class="card"><div class="kpi-label">RAM</div><div class="kpi-value">80%</div><div class="kpi-sub">2958 / 3652 Mo</div></div>
+            <div class="card"><div class="kpi-label">Affichage</div><div class="kpi-value">90 Hz</div><div class="kpi-sub">2340 × 1080 · 6,7"</div></div>
+            <div class="card"><div class="kpi-label">Stockage</div><div class="kpi-value">8,2 Go</div><div class="kpi-sub">Libres / 128 Go</div></div>
+            <div class="card"><div class="kpi-label">Batterie</div><div class="kpi-value">67%</div><div class="kpi-sub">4043 mV · 31°C</div></div>
+          </div>
+        </section>
+      </div>
+
+      <div data-views="students">
+        <section class="panel">
+          <div class="panel-head">
+            <h3 style="margin:0;">Étudiants, IDs uniques &amp; Questions de sécurité</h3>
+            <button id="genStudentIdBtn" class="primary">Générer un ID étudiant</button>
+          </div>
+          <div class="form-grid" style="margin-bottom:12px;">
+            <input id="stuName" type="text" placeholder="Nom complet étudiant" />
+            <input id="stuQuestion" type="text" placeholder="Question de sécurité (ex. Ville d'enfance)" />
+            <input id="stuAnswerHint" type="text" placeholder="Indice / Hash (jamais en clair)" />
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>ID Unique</th><th>Étudiant</th><th>Question de sécurité</th><th>État</th><th>Actions</th></tr></thead>
+              <tbody id="studentsTbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <div data-views="dashboard,billing">
+        <section class="kpi-grid">
+          <div class="card">
+            <div class="card-head"><span class="kpi-label">Crédits organisation</span><button id="addFundsBtn" class="ghost sm">+25 $US</button></div>
+            <div class="kpi-value" id="orgCredits">0,00 $US</div>
+            <div class="kpi-sub">Solde prépayé</div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div><div class="kpi-label">Dépenses ce mois-ci</div><div class="kpi-value" id="monthSpend">0,00 $US</div></div>
+              <div class="ring" id="spendRing" style="--pct:0%;"><div class="ring-inner" id="spendPct">0%</div></div>
+            </div>
+            <div class="kpi-sub">Limite 500 $US · Reset 1 janv.</div>
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="kpi-label">Mémorisation</span><button id="configureCacheBtn" class="ghost sm">Configurer</button></div>
+            <div class="kpi-value" id="cacheReused">—</div>
+            <div class="kpi-sub">jetons réutilisés</div>
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="kpi-label">Volume de jetons</span><button id="tryQueryBtn" class="ghost sm">Tester</button></div>
+            <div class="kpi-value" id="tokenVolume">—</div>
+            <div class="kpi-sub">UTC en cours</div>
+          </div>
+        </section>
+      </div>
+
+      <div data-views="dashboard,models">
+        <section class="panel">
+          <div class="panel-head"><h3 style="margin:0;">Modèles &amp; profils de routage</h3><button id="compareModelsBtn" class="ghost">Comparer</button></div>
+          <div class="models-grid" id="modelsGrid">
+            <div class="model-card" tabindex="0" data-model="Fable 5.2"><div><strong>Fable 5.2</strong><span class="pill-new">Nouveau</span></div><div style="font-size:12px;color:var(--muted);">Le plus performant</div></div>
+            <div class="model-card" tabindex="0" data-model="Opus 5.5"><div><strong>Opus 5.5</strong></div><div style="font-size:12px;color:var(--muted);">Projets complexes</div></div>
+            <div class="model-card selected" tabindex="0" data-model="Sonnet 5.5"><div><strong>Sonnet 5.5</strong></div><div style="font-size:12px;color:var(--muted);">Tâches quotidiennes</div></div>
+            <div class="model-card" tabindex="0" data-model="Haiku 5.5"><div><strong>Haiku 5.5</strong></div><div style="font-size:12px;color:var(--muted);">Le plus rapide</div></div>
+          </div>
+        </section>
+      </div>
+
+      <div data-views="dashboard,keys">
+        <section class="panel">
+          <div class="panel-head">
+            <h3 style="margin:0;">Clés API &amp; Accès</h3>
+            <span style="font-size:12px;color:var(--muted);">Raccourci : / rechercher · Esc fermer</span>
+          </div>
+          <div class="filters">
+            <input id="searchInput" type="search" placeholder="Rechercher par nom, préfixe ou ID..." />
+            <select id="statusFilter"><option value="">Tous statuts</option><option value="active">Active</option><option value="expired">Expirée</option><option value="revoked">Révoquée</option></select>
+            <select id="scopeFilter"><option value="">Tous scopes</option><option value="devices:read">devices:read</option><option value="devices:write">devices:write</option><option value="webhooks:manage">webhooks:manage</option><option value="audit:read">audit:read</option></select>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>Nom</th><th>Clé</th><th>Env.</th><th>Scopes</th><th>Statut</th><th>Quota/min</th><th>Expiration</th><th>Actions</th></tr></thead>
+              <tbody id="keysTbody"></tbody>
+            </table>
+          </div>
+          <div class="form-grid" style="margin-top:14px;">
+            <input id="webhookUrl" type="url" placeholder="https://api.homewise.app/webhooks/console" />
+            <button id="saveWebhookBtn" class="ghost">Enregistrer Webhook</button>
+            <button id="pingWebhookBtn" class="ghost">Tester Ping</button>
+          </div>
+        </section>
+      </div>
+
+      <div data-views="releases">
+        <section class="panel">
+          <div class="panel-head"><h3 style="margin:0;">Déploiements &amp; Mises à jour (HomeWise-Pro / Android)</h3></div>
+          <div class="form-grid">
+            <input id="releaseVersion" type="text" value="v18.1.0" placeholder="Version" />
+            <select id="releaseChannel"><option value="stable">Stable</option><option value="beta">Beta</option></select>
+            <button id="publishReleaseBtn" class="primary">Publier la mise à jour</button>
+          </div>
+          <ul class="audit-list" id="releaseList" style="margin-top:12px;"></ul>
+        </section>
+      </div>
+
+      <div data-views="dashboard,audit">
+        <section class="panel">
+          <div class="panel-head"><h3 style="margin:0;">Journal d'audit récent</h3><button id="exportAuditBtn" class="ghost">Exporter JSON</button></div>
+          <ul class="audit-list" id="auditList"></ul>
+        </section>
+      </div>
+
+      <div data-views="clients" class="panel"><h3 style="margin-top:0;">Clients &amp; organisations</h3><p style="color:var(--muted);margin:0;">Multi-tenant prêt pour Supabase <code>organizations</code>.</p></div>
+      <div data-views="settings" class="panel"><h3 style="margin-top:0;">Paramètres</h3><div class="row-actions"><button id="resetDemoBtn" class="danger">Réinitialiser le stockage local</button></div></div>
+      <div data-views="playground" class="panel"><h3 style="margin-top:0;">Messages &amp; Playground</h3><p style="color:var(--muted);margin:0;">Clique sur <strong>Essayer une requête</strong> en haut.</p></div>
+    </main>
+  </div>
+
+  <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+
+  <dialog id="primeDialog">
+    <h3 style="margin-top:0;">Nouveau compte Prime</h3>
+    <input id="primeEmail" type="email" placeholder="etudiant@fac.cd" style="width:100%;margin-bottom:8px;" />
+    <input id="primeStudentId" type="text" placeholder="ID étudiant (ex. HW-STU-1042)" style="width:100%;margin-bottom:8px;" />
+    <input id="primeScore" type="number" min="0" max="1000" value="550" placeholder="Score mérite" style="width:100%;margin-bottom:8px;" />
+    <select id="primeTier" style="width:100%;margin-bottom:10px;">
+      <option value="Prime Étudiant">Prime Étudiant (4,99 $US/mois)</option>
+      <option value="Prime Standard">Prime Standard (14,99 $US/mois)</option>
+      <option value="Prime Famille">Prime Famille (19,99 $US/mois)</option>
+    </select>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button id="closePrimeDialogBtn" class="ghost">Annuler</button>
+      <button id="createPrimeBtn" class="primary">Activer Prime</button>
+    </div>
+  </dialog>
+
+  <dialog id="certDialog">
+    <h3 style="margin-top:0;">Attestation Prime signée SHA-256</h3>
+    <div id="certBox" class="secret-box"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button id="copyCertBtn" class="ghost">Copier</button>
+      <button id="closeCertDialogBtn" class="primary">Fermer</button>
+    </div>
+  </dialog>
+
+  <dialog id="keyDialog">
+    <h3 style="margin-top:0;">Nouvelle clé API</h3>
+    <input id="newKeyName" type="text" placeholder="Ex. Worker télémétrie" style="width:100%;margin-bottom:8px;" />
+    <input id="newKeyRpm" type="number" value="120" min="10" max="10000" style="width:100%;margin-bottom:8px;" />
+    <div id="secretOnceBox" class="secret-box" style="display:none;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button id="closeKeyDialogBtn" class="ghost">Fermer</button>
+      <button id="createKeyBtn" class="primary">Créer</button>
+    </div>
+  </dialog>
+
+  <dialog id="playgroundDialog">
+    <h3 style="margin-top:0;">Essayer une requête</h3>
+    <div style="font-size:12px;color:var(--muted);">Modèle actif : <strong id="activeModelLabel">Sonnet 5.5</strong></div>
+    <textarea id="promptInput" placeholder="Écris un prompt de test..."></textarea>
+    <div id="promptOutput" style="font-size:12px;color:#93c5fd;margin-bottom:10px;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button id="closePlaygroundBtn" class="ghost">Fermer</button>
+      <button id="runPromptBtn" class="primary">Envoyer</button>
+    </div>
+  </dialog>
+
+  <!-- Chargement unique des modules externes -->
+  <script src="../assets/js/command-bridge.js"></script>
+  <script src="../assets/js/cloud-realtime.js"></script>
+  <script src="../assets/js/passport-auth.js"></script>
+  <script>
+    const STORAGE_KEY = "homewise_console_merged";
+    const TIER_PRICE = { "Prime Étudiant": 4.99, "Prime Standard": 14.99, "Prime Famille": 19.99 };
+
+    const defaultState = {
+      view: "dashboard", env: "live", model: "Sonnet 5.5",
+      creditsUsd: 0, spendUsd: 0, spendCapUsd: 500, cacheEnabled: false, tokenVolume: null,
+      webhookUrl: "", activeCollection: "all",
+      collections: ["Promo L1", "Marine Tech", "À vérifier"],
+      jc: {
+        enabled: true, mode: "auto", primary: "gemini", fallback: "claude",
+        audioMode: "base64", endpoint: "", pollSec: 15,
+        lastResponse: "JC en veille : prêt à croiser Gemini, Claude et Ultra GPT selon l'état réel de la console.",
+        queue: ["JC prêt — surveillance HomeWise active."]
+      },
+      primeAccounts: [
+        { id: "prm_1", email: "member.prime@homewise.cd", studentId: "HW-STU-0013", score: 540, tier: "Prime Étudiant", status: "active", renewInDays: 24, certified: true, saved: true, collection: "Marine Tech" }
+      ],
+      students: [
+        { id: "HW-STU-0013", name: "Pierre-Trésor", question: "Ville d'enfance", hint: "sha256:••••", verified: true }
+      ],
+      releases: [{ version: "v18.0.0", channel: "stable", date: "21/12/2026" }],
+      keys: [
+        { id: "key_1", name: "Backend principal HomeWise", masked: "hw_live_7c50...1c03", env: "live", scopes: ["devices:read", "devices:write", "webhooks:manage"], status: "revoked", rpm: 300, expiresInDays: 5 }
+      ],
+      audit: ["JC_MULTI_ENGINE_INIT · Gemini + Claude + Ultra GPT · 21/12/2026 16:36:00"]
+    };
+
+    function loadState() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+        return { ...structuredClone(defaultState), ...parsed, jc: { ...defaultState.jc, ...(parsed.jc || {}) } };
+      } catch { return structuredClone(defaultState); }
+    }
+    const state = loadState();
+    const saveState = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {} };
+    const bridge = window.HomeWiseCommandBridge || null;
+    let selectedBridgeKey = null;
+    let pollTimer = null;
+
+    function esc(v) {
+      return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    async function sha16(text) {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
+    }
+
+    function toast(msg) {
+      const el = document.createElement("div"); el.className = "toast"; el.textContent = msg;
+      document.getElementById("toastRegion").appendChild(el);
+      setTimeout(() => el.remove(), 3000);
+    }
+
+    function logAudit(entry) {
+      state.audit.unshift(`${entry} · ${new Date().toLocaleString("fr-FR")}`);
+      state.audit = state.audit.slice(0, 100);
+      saveState();
+      renderAudit();
+    }
+
+    function applyView() {
+      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
+      document.querySelectorAll("[data-views]").forEach((el) => {
+        const list = el.dataset.views.split(",");
+        el.classList.toggle("view-hidden", !list.includes(state.view));
+      });
+    }
+
+    function syncPrimeFromBridge() {
+      if (!bridge) return;
+      const snaps = bridge.readSnapshots();
+      const decisions = bridge.readDecisions();
+      const keys = new Set([...Object.keys(snaps), ...Object.keys(decisions)]);
+
+      for (const key of keys) {
+        const snap = snaps[key] || {};
+        const dec = decisions[key] || {};
+        const studentId = snap.student?.matricule || dec.student?.matricule || key.toUpperCase();
+        const email = snap.student?.name ? `${snap.student.name.toLowerCase().replace(/\s+/g, ".")}@homewise.cd` : `${key}@homewise.cd`;
+        const score = Number(snap.merit?.usagePoints ?? 500);
+        const tier = dec.tier || snap.merit?.tier || "Prime Étudiant";
+        const status = dec.status === "approved" ? "active" : dec.status === "pending" ? "pending" : dec.status === "revoked" ? "suspended" : "trial";
+        const certified = dec.status === "approved";
+
+        const existing = state.primeAccounts.find((p) => p.studentId.toLowerCase() === key || p.id === `bridge_${key}`);
+        if (existing) {
+          existing.score = score;
+          existing.tier = tier;
+          existing.status = status;
+          existing.certified = certified;
+        } else {
+          state.primeAccounts.unshift({
+            id: `bridge_${key}`,
+            email,
+            studentId,
+            score,
+            tier,
+            status,
+            renewInDays: 30,
+            certified,
+            saved: true,
+            collection: "Live App"
+          });
+        }
+      }
+    }
+
+    function computeAnticipations() {
+      const range = document.getElementById("windowSelect").value;
+      const snaps = bridge ? Object.values(bridge.readSnapshots()) : [];
+      const lowMatelas = snaps.filter((s) => Number(s.matelas?.balance ?? 0) < Number(s.matelas?.target ?? 20) * 0.5);
+      const queued = snaps.filter((s) => Number(s.syncQueueCount ?? 0) > 0);
+      const expiringKeys = state.keys.filter((k) => k.status === "active" && Number(k.expiresInDays ?? 99) < 7);
+      const pendingPrime = state.primeAccounts.filter((p) => p.status === "pending" || (p.status === "active" && !p.certified));
+
+      const items = [];
+      items.push(`Fenêtre ${range} : ${snaps.length} session(s) étudiante(s) supervisée(s) en direct.`);
+      if (lowMatelas.length) items.push(`Matelas bas : ${lowMatelas.map((s) => s.student?.name || s.key).join(", ")} sous 50%.`);
+      if (queued.length) items.push(`File hors ligne : ${queued.reduce((a, s) => a + Number(s.syncQueueCount || 0), 0)} opération(s) en attente.`);
+      if (expiringKeys.length) items.push(`Clés API : ${expiringKeys.length} clé(s) expirent < 7j.`);
+      if (pendingPrime.length) items.push(`Prime : ${pendingPrime.length} dossier(s) à certifier dans la centrale.`);
+      return items;
+    }
+
+    function renderJc() {
+      document.getElementById("jcToggleBtn").textContent = state.jc.enabled ? "Actif" : "En pause";
+      document.getElementById("jcRoutingMode").value = state.jc.mode;
+      document.getElementById("jcPrimaryEngine").value = state.jc.primary;
+      document.getElementById("jcFallbackEngine").value = state.jc.fallback;
+      document.getElementById("jcAudioMode").value = state.jc.audioMode;
+      document.getElementById("jcEndpoint").value = state.jc.endpoint || "";
+      document.getElementById("jcPollSec").value = state.jc.pollSec || 15;
+      document.getElementById("jcResponseBox").textContent = state.jc.lastResponse;
+      document.getElementById("kpiJcEngine").textContent = `${state.jc.mode.toUpperCase()} · ${state.jc.primary.toUpperCase()}`;
+
+      document.getElementById("jcAnticipationList").innerHTML =
+        computeAnticipations().map((t) => `<li class="audit-item">${esc(t)}</li>`).join("");
+      document.getElementById("jcQueueList").innerHTML =
+        (state.jc.queue || []).slice(0, 12).map((q) => `<li class="audit-item">${esc(q)}</li>`).join("");
+    }
+
+    function renderBridge() {
+      const tbody = document.getElementById("bridgeTbody");
+      if (!bridge) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">command-bridge.js non chargé.</td></tr>';
+        return;
+      }
+      const snaps = Object.values(bridge.readSnapshots());
+      const decisions = bridge.readDecisions();
+      if (!selectedBridgeKey && snaps.length) selectedBridgeKey = snaps[0].key;
+
+      if (!snaps.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">Aucune télémétrie reçue. Ouvrez index.html pour démarrer le flux live.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = snaps.map((s) => {
+        const dec = decisions[s.key];
+        const primeLabel = dec?.override ? "dérogation" : (dec?.status || (s.student?.isPrime ? "approved" : "standard"));
+        return `
+          <tr data-bkey="${encodeURIComponent(s.key)}" style="cursor:pointer;${s.key === selectedBridgeKey ? "background:rgba(59,130,246,0.16);" : ""}">
+            <td><strong>${esc(s.student?.name || s.key)}</strong><div style="font-size:11px;color:var(--muted);">${esc(s.student?.matricule || s.key)}</div></td>
+            <td>${esc(Number(s.budget?.available ?? 0).toFixed(2))} ${esc(s.budget?.currency || "USD")} · ${esc(s.budget?.rhythmLabel || "—")}</td>
+            <td>${esc(Number(s.matelas?.balance ?? 0).toFixed(2))} / ${esc(Number(s.matelas?.target ?? 20).toFixed(2))}</td>
+            <td>${esc(s.challenge?.streak ?? 0)} j</td>
+            <td>${s.networkOnline ? "En ligne" : "Hors ligne"} · ${esc(s.syncQueueCount ?? 0)}</td>
+            <td><span class="status-pill st-cert">${esc(primeLabel)}</span></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderKpis() {
+      const envBadge = document.getElementById("envBadge");
+      const isSandbox = state.env === "test";
+      envBadge.textContent = isSandbox ? "SANDBOX LOCAL" : "DÉMO LOCALE";
+      envBadge.classList.toggle("sandbox", isSandbox);
+      document.getElementById("envSelect").value = state.env;
+
+      const certified = state.primeAccounts.filter((p) => p.status === "active" && p.certified);
+      const mrr = certified.reduce((sum, p) => sum + (TIER_PRICE[p.tier] || 0), 0);
+      const activeKeys = state.keys.filter((k) => k.status === "active");
+      const expiring = activeKeys.filter((k) => Number(k.expiresInDays ?? 99) < 7);
+
+      document.getElementById("kpiPrimeActive").textContent = String(certified.length);
+      document.getElementById("kpiPrimeMrr").textContent = `MRR estimé : ${mrr.toFixed(2).replace(".", ",")} $US`;
+      document.getElementById("kpiActiveKeys").textContent = String(activeKeys.length);
+      document.getElementById("kpiExpiring").textContent = `${expiring.length} expirent < 7j`;
+      document.getElementById("syncTime").textContent = `Synchro: ${new Date().toLocaleTimeString("fr-FR")}`;
+
+      document.getElementById("orgCredits").textContent = `${Number(state.creditsUsd).toFixed(2).replace(".", ",")} $US`;
+      document.getElementById("monthSpend").textContent = `${Number(state.spendUsd).toFixed(2).replace(".", ",")} $US`;
+      const pct = Math.min(100, Math.round((state.spendUsd / Math.max(1, state.spendCapUsd)) * 100));
+      document.getElementById("spendRing").style.setProperty("--pct", `${pct}%`);
+      document.getElementById("spendPct").textContent = `${pct}%`;
+      document.getElementById("cacheReused").textContent = state.cacheEnabled ? "Actif" : "—";
+      document.getElementById("tokenVolume").textContent = state.tokenVolume == null ? "—" : String(state.tokenVolume);
+      document.getElementById("activeModelLabel").textContent = state.model;
+    }
+
+    function renderPrime() {
+      const q = (document.getElementById("primeSearch").value || "").toLowerCase().trim();
+      const st = document.getElementById("primeStatusFilter").value;
+      const rows = state.primeAccounts.filter((p) => {
+        if (st && p.status !== st) return false;
+        if (q && !`${p.email} ${p.studentId} ${p.tier}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      document.getElementById("primeTbody").innerHTML = rows.map((p) => `
+        <tr data-pid="${esc(p.id)}">
+          <td><strong>${esc(p.email)}</strong> ${p.certified ? '<svg class="badge-svg" style="vertical-align:middle;"><use href="#prime-badge"></use></svg>' : ""}</td>
+          <td><code>${esc(p.studentId)}</code></td>
+          <td>${esc(p.score)}</td>
+          <td>${esc(p.tier)}</td>
+          <td><span class="status-pill ${p.certified ? "st-cert" : (p.status === "active" ? "st-active" : "st-trial")}">${esc(p.status)}</span></td>
+          <td>${esc(p.renewInDays)} j</td>
+          <td class="row-actions">
+            <button class="cert sm" data-pact="cert">Certifier</button>
+            <button class="ghost sm" data-pact="override">Dérogation</button>
+            <button class="ghost sm" data-pact="revoke">Révoquer</button>
+          </td>
+        </tr>
+      `).join("") || '<tr><td colspan="7" style="color:var(--muted);">Aucun compte Prime.</td></tr>';
+    }
+
+    function renderStudents() {
+      document.getElementById("studentsTbody").innerHTML = state.students.map((s) => `
+        <tr>
+          <td><code>${esc(s.id)}</code></td>
+          <td>${esc(s.name)}</td>
+          <td>${esc(s.question)} <span style="color:var(--muted);">(${esc(s.hint)})</span></td>
+          <td><span class="status-pill ${s.verified ? "st-active" : "st-trial"}">${s.verified ? "Vérifié" : "En attente"}</span></td>
+          <td><button class="ghost sm" data-sid="${esc(s.id)}">Basculer</button></td>
+        </tr>
+      `).join("");
+    }
+
+    function renderKeys() {
+      const q = (document.getElementById("searchInput").value || "").toLowerCase().trim();
+      const st = document.getElementById("statusFilter").value;
+      const sc = document.getElementById("scopeFilter").value;
+      const rows = state.keys.filter((k) => {
+        if (st && k.status !== st) return false;
+        if (sc && !k.scopes.includes(sc)) return false;
+        if (q && !`${k.name} ${k.masked} ${k.id}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      document.getElementById("keysTbody").innerHTML = rows.map((k) => `
+        <tr data-kid="${esc(k.id)}">
+          <td><strong>${esc(k.name)}</strong></td>
+          <td><code>${esc(k.masked)}</code></td>
+          <td>${esc(k.env)}</td>
+          <td>${k.scopes.map((s) => `<span class="scope-chip">${esc(s)}</span>`).join("")}</td>
+          <td><span class="status-pill ${k.status === "active" ? "st-active" : "st-revoked"}">${esc(k.status)}</span></td>
+          <td>${esc(k.rpm)}</td>
+          <td>${esc(k.expiresInDays)} j</td>
+          <td><button class="danger sm" data-kact="toggle">${k.status === "active" ? "Révoquer" : "Réactiver"}</button></td>
+        </tr>
+      `).join("");
+      document.getElementById("webhookUrl").value = state.webhookUrl || "";
+    }
+
+    function renderReleases() {
+      document.getElementById("releaseList").innerHTML = state.releases.map((r) =>
+        `<li class="audit-item"><strong>${esc(r.version)}</strong> · ${esc(r.channel)} · ${esc(r.date)}</li>`
+      ).join("");
+    }
+
+    function renderSaved() {
+      document.getElementById("collectionsList").innerHTML = ["all", ...state.collections].map((c) =>
+        `<button class="sm ${state.activeCollection === c ? "primary" : "ghost"}" data-col="${esc(c)}">${c === "all" ? "Tout" : esc(c)}</button>`
+      ).join("");
+      const items = state.primeAccounts.filter((p) => p.saved && (state.activeCollection === "all" || p.collection === state.activeCollection));
+      document.getElementById("savedGrid").innerHTML = items.map((p) =>
+        `<div class="saved-card"><strong>${esc(p.studentId)}</strong><span style="font-size:12px;color:var(--muted);">${esc(p.email)}</span><span class="status-pill st-cert">${esc(p.collection || "Général")}</span></div>`
+      ).join("") || '<div style="color:var(--muted);">Aucun élément dans cette collection.</div>';
+    }
+
+    function renderAudit() {
+      document.getElementById("auditList").innerHTML = state.audit.map((a) => `<li class="audit-item">${esc(a)}</li>`).join("");
+    }
+
+    function renderAll() {
+      syncPrimeFromBridge();
+      applyView();
+      renderKpis();
+      renderBridge();
+      renderJc();
+      renderPrime();
+      renderStudents();
+      renderKeys();
+      renderReleases();
+      renderSaved();
+      renderAudit();
+    }
+
+    document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => { state.view = b.dataset.view; saveState(); applyView(); }));
+    document.getElementById("envSelect").addEventListener("change", (e) => { state.env = e.target.value; saveState(); renderKpis(); });
+    document.getElementById("windowSelect").addEventListener("change", renderJc);
+    document.getElementById("refreshBtn").addEventListener("click", () => { renderAll(); toast("Console actualisée"); });
+
+    const primeDialog = document.getElementById("primeDialog");
+    document.getElementById("openPrimeModalBtn").addEventListener("click", () => primeDialog.showModal());
+    document.getElementById("openPrimeModalBtn2").addEventListener("click", () => primeDialog.showModal());
+    document.getElementById("closePrimeDialogBtn").addEventListener("click", () => primeDialog.close());
+    document.getElementById("createPrimeBtn").addEventListener("click", () => {
+      const email = document.getElementById("primeEmail").value.trim() || "etudiant@fac.cd";
+      const studentId = document.getElementById("primeStudentId").value.trim() || `HW-STU-${Math.floor(1000 + Math.random() * 9000)}`;
+      const score = Number(document.getElementById("primeScore").value || 550);
+      const tier = document.getElementById("primeTier").value;
+      state.primeAccounts.unshift({ id: `prm_${Date.now()}`, email, studentId, score, tier, status: "active", renewInDays: 30, certified: false, saved: true, collection: "Promo L1" });
+      saveState(); primeDialog.close(); renderPrime(); renderKpis(); logAudit(`PRIME_CREATE · ${studentId}`); toast("Compte Prime ajouté");
+    });
+
+    const certDialog = document.getElementById("certDialog");
+    async function issueCertificate(acc, override = false) {
+      const digest = await sha16(`${acc.studentId}|${acc.email}|${acc.tier}|${override}|${Date.now()}`);
+      const payload = { studentId: acc.studentId, email: acc.email, tier: acc.tier, override, sha256: digest };
+      document.getElementById("certBox").textContent = JSON.stringify(payload, null, 2);
+      certDialog.showModal();
+      return digest;
+    }
+    document.getElementById("copyCertBtn").addEventListener("click", () => { navigator.clipboard?.writeText(document.getElementById("certBox").textContent); toast("Attestation copiée"); });
+    document.getElementById("closeCertDialogBtn").addEventListener("click", () => certDialog.close());
+
+    document.getElementById("primeTbody").addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-pact]");
+      if (!btn) return;
+      const pid = btn.closest("tr").dataset.pid;
+      const acc = state.primeAccounts.find((p) => p.id === pid);
+      if (!acc) return;
+      const key = acc.studentId.toLowerCase();
+      const act = btn.dataset.pact;
+
+      if (act === "cert" || act === "override") {
+        const isOverride = act === "override";
+        acc.certified = true;
+        acc.status = "active";
+        const certHash = await issueCertificate(acc, isOverride);
+        bridge?.setDecisionForStudent(key, "approved", { override: isOverride, tier: acc.tier, certificateHash: certHash, note: isOverride ? "Dérogation centrale" : "Certifié centrale" });
+        bridge?.sendDirective(key, "notice", isOverride ? `Prime certifié par dérogation (${acc.tier})` : `Prime certifié (${acc.tier})`);
+        saveState(); renderAll();
+        logAudit(`PRIME_${isOverride ? "OVERRIDE" : "CERTIFY"} · ${acc.studentId}`);
+      } else {
+        acc.certified = false;
+        acc.status = "suspended";
+        bridge?.setDecisionForStudent(key, "revoked", { override: false, tier: acc.tier });
+        bridge?.sendDirective(key, "notice", "Accès Prime suspendu par la centrale.");
+        saveState(); renderAll();
+        logAudit(`PRIME_REVOKE · ${acc.studentId}`);
+      }
+    });
+
+    document.getElementById("certifyBulkBtn").addEventListener("click", async () => {
+      let count = 0;
+      for (const p of state.primeAccounts) {
+        if ((p.score >= 500 || p.status === "pending") && !p.certified) {
+          p.certified = true;
+          p.status = "active";
+          const hash = await sha16(`${p.studentId}|${p.tier}|bulk`);
+          bridge?.setDecisionForStudent(p.studentId.toLowerCase(), "approved", { override: false, tier: p.tier, certificateHash: hash });
+          count += 1;
+        }
+      }
+      saveState(); renderAll();
+      logAudit(`PRIME_BULK_CERTIFY · ${count} comptes`);
+      toast(`${count} compte(s) certifié(s)`);
+    });
+
+    document.getElementById("bridgeTbody").addEventListener("click", (e) => {
+      const tr = e.target.closest("tr[data-bkey]");
+      if (!tr) return;
+      selectedBridgeKey = decodeURIComponent(tr.dataset.bkey);
+      renderBridge();
+    });
+    document.getElementById("bridgeSyncAllBtn").addEventListener("click", () => {
+      if (!selectedBridgeKey || !bridge) return;
+      bridge.sendDirective(selectedBridgeKey, "request_sync", "Synchronisation demandée par la centrale");
+      logAudit(`BRIDGE_SYNC · ${selectedBridgeKey}`); toast("Directive synchro envoyée");
+    });
+    document.getElementById("bridgeRepairBtn").addEventListener("click", () => {
+      if (!selectedBridgeKey || !bridge) return;
+      bridge.sendDirective(selectedBridgeKey, "run_repair", "Diagnostic & réparation demandés");
+      logAudit(`BRIDGE_REPAIR · ${selectedBridgeKey}`); toast("Directive réparation envoyée");
+    });
+    document.getElementById("bridgeSendNoticeBtn").addEventListener("click", () => {
+      const msg = document.getElementById("bridgeDirectiveMsg").value.trim();
+      if (!selectedBridgeKey || !msg || !bridge) return;
+      bridge.sendDirective(selectedBridgeKey, "notice", msg);
+      document.getElementById("bridgeDirectiveMsg").value = "";
+      logAudit(`BRIDGE_NOTICE · ${selectedBridgeKey} · ${msg}`); toast("Directive envoyée");
+    });
+
+    document.getElementById("genStudentIdBtn").addEventListener("click", () => {
+      const name = document.getElementById("stuName").value.trim() || "Étudiant HomeWise";
+      const question = document.getElementById("stuQuestion").value.trim() || "Établissement d'origine";
+      const hint = document.getElementById("stuAnswerHint").value.trim() || "sha256:verified";
+      const id = `HW-STU-${Math.floor(1000 + Math.random() * 9000)}`;
+      state.students.unshift({ id, name, question, hint, verified: true });
+      saveState(); renderStudents(); logAudit(`STUDENT_ID · ${id}`); toast(`ID généré : ${id}`);
+    });
+    document.getElementById("studentsTbody").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-sid]");
+      if (!btn) return;
+      const stu = state.students.find((s) => s.id === btn.dataset.sid);
+      if (stu) { stu.verified = !stu.verified; saveState(); renderStudents(); }
+    });
+
+    const keyDialog = document.getElementById("keyDialog");
+    document.getElementById("openKeyModalBtn").addEventListener("click", () => { document.getElementById("secretOnceBox").style.display = "none"; keyDialog.showModal(); });
+    document.getElementById("closeKeyDialogBtn").addEventListener("click", () => keyDialog.close());
+    document.getElementById("createKeyBtn").addEventListener("click", () => {
+      const name = document.getElementById("newKeyName").value.trim() || "Clé API HomeWise";
+      const rpm = Number(document.getElementById("newKeyRpm").value || 120);
+      const raw = `hw_${state.env}_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
+      state.keys.unshift({ id: `key_${Date.now()}`, name, masked: `${raw.slice(0, 12)}...${raw.slice(-4)}`, env: state.env, scopes: ["devices:read", "devices:write"], status: "active", rpm, expiresInDays: 30 });
+      saveState(); renderKeys(); renderKpis();
+      const box = document.getElementById("secretOnceBox");
+      box.textContent = `Copiez cette clé maintenant (affichée une seule fois) :\n${raw}`;
+      box.style.display = "block";
+      logAudit(`KEY_CREATE · ${name}`);
+    });
+    document.getElementById("keysTbody").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-kact]");
+      if (!btn) return;
+      const key = state.keys.find((k) => k.id === btn.closest("tr").dataset.kid);
+      if (key) { key.status = key.status === "active" ? "revoked" : "active"; saveState(); renderKeys(); renderKpis(); logAudit(`KEY_TOGGLE · ${key.name}`); }
+    });
+    ["searchInput", "statusFilter", "scopeFilter"].forEach((id) => document.getElementById(id).addEventListener("input", renderKeys));
+    document.getElementById("saveWebhookBtn").addEventListener("click", () => { state.webhookUrl = document.getElementById("webhookUrl").value.trim(); saveState(); logAudit("WEBHOOK_SAVE"); toast("Webhook enregistré"); });
+    document.getElementById("pingWebhookBtn").addEventListener("click", () => { logAudit(`WEBHOOK_PING · ${state.webhookUrl || "local"}`); toast("Ping enregistré"); });
+
+    document.getElementById("addFundsBtn").addEventListener("click", () => { state.creditsUsd += 25; saveState(); renderKpis(); logAudit("CREDITS_ADD +25"); });
+    document.getElementById("configureCacheBtn").addEventListener("click", () => { state.cacheEnabled = !state.cacheEnabled; saveState(); renderKpis(); toast(`Cache ${state.cacheEnabled ? "activé" : "désactivé"}`); });
+    document.getElementById("tryQueryBtn").addEventListener("click", () => { state.tokenVolume = (state.tokenVolume || 0) + 1250; state.spendUsd += 0.04; saveState(); renderKpis(); });
+    document.getElementById("modelsGrid").addEventListener("click", (e) => {
+      const card = e.target.closest(".model-card");
+      if (!card) return;
+      document.querySelectorAll(".model-card").forEach((c) => c.classList.toggle("selected", c === card));
+      state.model = card.dataset.model; saveState(); renderKpis(); toast(`Modèle : ${state.model}`);
+    });
+    document.getElementById("compareModelsBtn").addEventListener("click", () => toast("Fable 5.2 (précision) · Sonnet 5.5 (équilibre) · Haiku 5.5 (latence)"));
+
+    const pgDialog = document.getElementById("playgroundDialog");
+    document.getElementById("openPlaygroundBtn").addEventListener("click", () => { document.getElementById("activeModelLabel").textContent = state.model; pgDialog.showModal(); });
+    document.getElementById("closePlaygroundBtn").addEventListener("click", () => pgDialog.close());
+    document.getElementById("runPromptBtn").addEventListener("click", () => {
+      const prompt = document.getElementById("promptInput").value.trim() || "Diagnostic HomeWise";
+      document.getElementById("promptOutput").textContent = `[${state.model}] Réponse simulée pour : ${prompt}`;
+      state.tokenVolume = (state.tokenVolume || 0) + 420; saveState(); renderKpis();
+    });
+
+    document.getElementById("addCollectionBtn").addEventListener("click", () => {
+      const name = `Collection ${state.collections.length + 1}`;
+      state.collections.push(name); saveState(); renderSaved();
+    });
+    document.getElementById("collectionsList").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-col]");
+      if (!btn) return;
+      state.activeCollection = btn.dataset.col; saveState(); renderSaved();
+    });
+
+    document.getElementById("publishReleaseBtn").addEventListener("click", () => {
+      const version = document.getElementById("releaseVersion").value.trim() || "v18.1.0";
+      const channel = document.getElementById("releaseChannel").value;
+      state.releases.unshift({ version, channel, date: new Date().toLocaleDateString("fr-FR") });
+      saveState(); renderReleases(); logAudit(`OTA_PUBLISH · ${version} (${channel})`); toast(`Release ${version} publiée`);
+    });
+
+    document.getElementById("exportAuditBtn").addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify({ audit: state.audit, bridge: bridge?.readSnapshots() || {}, decisions: bridge?.readDecisions() || {} }, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = "homewise-audit.json"; a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    document.getElementById("resetDemoBtn").addEventListener("click", () => {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem("homewise_command_snapshots_v1");
+      localStorage.removeItem("homewise_command_inbox_v1");
+      localStorage.removeItem("homewise_command_decisions_v1");
+      localStorage.removeItem("homewise_command_directives_v1");
+      Object.keys(state).forEach((key) => delete state[key]);
+      Object.assign(state, structuredClone(defaultState));
+      selectedBridgeKey = null;
+      renderAll();
+      restartPoll();
+      toast("Données locales de démonstration réinitialisées.");
+    });
+
+    document.getElementById("jcToggleBtn").addEventListener("click", () => { state.jc.enabled = !state.jc.enabled; saveState(); renderJc(); });
+    document.getElementById("jcSaveBtn").addEventListener("click", () => {
+      state.jc.mode = document.getElementById("jcRoutingMode").value;
+      state.jc.primary = document.getElementById("jcPrimaryEngine").value;
+      state.jc.fallback = document.getElementById("jcFallbackEngine").value;
+      state.jc.audioMode = document.getElementById("jcAudioMode").value;
+      state.jc.endpoint = document.getElementById("jcEndpoint").value.trim();
+      state.jc.pollSec = Math.max(5, Number(document.getElementById("jcPollSec").value || 15));
+      saveState(); renderJc(); restartPoll(); toast("Configuration JC enregistrée");
+    });
+    document.getElementById("jcRunAnticipationBtn").addEventListener("click", () => { renderJc(); toast("Anticipations recalculées"); });
+    document.getElementById("jcPushMsgBtn").addEventListener("click", () => {
+      state.jc.queue.unshift(`Alerte proactive · ${computeAnticipations()[0] || "RAS"}`);
+      saveState(); renderJc();
+    });
+    document.getElementById("jcAskBtn").addEventListener("click", () => {
+      const q = document.getElementById("jcPromptInput").value.trim() || "État global HomeWise";
+      const summary = computeAnticipations().join(" | ");
+      state.jc.lastResponse = `[JC · ${state.jc.primary.toUpperCase()} / ${state.jc.mode}] Synthèse pour "${q}" : ${summary}`;
+      saveState(); renderJc();
+    });
+    document.getElementById("jcPollBtn").addEventListener("click", () => {
+      renderAll();
+      state.jc.queue.unshift(`Polling OK · ${new Date().toLocaleTimeString("fr-FR")}`);
+      saveState(); renderJc();
+    });
+    document.getElementById("jcSpeakBtn").addEventListener("click", () => {
+      if ("speechSynthesis" in window) {
+        const u = new SpeechSynthesisUtterance(state.jc.lastResponse);
+        u.lang = "fr-FR";
+        speechSynthesis.speak(u);
+      }
+    });
+
+    function restartPoll() {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(() => { renderAll(); }, (state.jc.pollSec || 15) * 1000);
+    }
+
+    bridge?.subscribe(() => {
+      renderAll();
+      logAudit("BRIDGE_LIVE_UPDATE");
+    });
+
+    renderAll();
+    restartPoll();
+  </script>
+</body>
+</html>

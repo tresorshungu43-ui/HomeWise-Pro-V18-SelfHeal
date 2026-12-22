@@ -1,0 +1,30 @@
+{
+  "name": "homewise-prime",
+  "version": "1.8.0",
+  "private": true,
+  "description": "PWA de budget étudiant avec API Express et PostgreSQL",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "admin:setup": "node setup-admin.js",
+    "db:backup": "node backup-db.js",
+    "db:restore": "node restore-db.js",
+    "build": "npm run check:js",
+    "check:js": "node --check server.js && node --check sw.js && node --check admin-pro.js && node --check admin-console.js && node --check setup-admin.js && node --check backup-db.js && node --check restore-db.js && node --check cloud-realtime.js && node --check prime-access.js && node --check prime-bridge-hook.js && node --check prime-merit.js && node --check assets/js/api-config.js && node --check assets/js/admin.js && node --check assets/js/app.js && node --check assets/js/charts.js && node --check assets/js/cloud-realtime.js && node --check assets/js/command-bridge.js && node --check assets/js/corriger-app.js && node --check assets/js/corriger-appl.js && node --check assets/js/parent.js && node --check assets/js/passport-auth.js && node --check assets/js/self-heal.js && node --check assets/js/storage.js && node --check \"assets/js/Prime access.test.js\" && node --check test/server.test.js && node --check test/prime-merit.test.js && node --check test/storage.js",
+    "test": "node --test test/server.test.js test/prime-merit.test.js \"assets/js/Prime access.test.js\""
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.5",
+    "dotenv": "^17.2.3",
+    "express": "^5.1.0",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "nodemailer": "^10.6.8",
+    "pg": "^8.16.3"
+  }
+}

@@ -1,0 +1,26 @@
+# HomeWise — guide du dépôt
+
+## Démarrer
+
+1. Installer Node.js 18 ou une version plus récente et PostgreSQL si les fonctions cloud sont nécessaires.
+2. Exécuter `npm install`.
+3. Copier `.env.example` vers `.env`, puis configurer les valeurs locales nécessaires. Garder `.env` privé.
+4. Démarrer le serveur avec `npm start` et ouvrir `http://localhost:3000`.
+
+Pour travailler avec rechargement automatique, utiliser `npm run dev`. Pour vérifier le dépôt, utiliser `npm run build` puis `npm test`.
+
+## Organisation
+
+- `index.html` et `assets/` : application étudiante PWA
+- `server.js` : API Express et initialisation PostgreSQL
+- `parent.html` et `assets/js/parent.js` : vue de suivi Parent
+- `admin.html` : centrale sécurisée avec session administrateur et MFA TOTP
+- `admin-demo.html` : ancienne maquette locale conservée pour référence
+- `admin-pro.*`, `prime-*.js` et `cloud-realtime.js` : composants complémentaires; vérifier leur intégration dans les pages avant de les déployer
+- `db/` et `admin.sql` : schémas SQL et éléments de configuration associés
+
+## Sécurité
+
+Ne publiez pas `.env`, les clés API, les secrets JWT, les identifiants SMTP/Twilio, les secrets TOTP ou les numéros de la liste Prime. Pour initialiser le propriétaire, utilisez `npm run admin:setup` dans un terminal privé, configurez les valeurs dans l’environnement serveur et redémarrez l’API. La centrale utilise des sessions courtes avec mot de passe et TOTP; les actions de validation sont journalisées.
+
+Prime suit le parcours au mérite présent dans l’interface. Les anciennes mentions de prix ou de paiement dans des documents précédents ne décrivent pas le comportement actuel.

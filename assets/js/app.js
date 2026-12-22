@@ -1,34 +1,140 @@
 /* ==========================================================================
    HOMEWISE — CONTRÔLEUR PRINCIPAL (assets/js/app.js)
-   Intègre la file de publicités accumulées hors-écran + Mise à Jour Obligatoire
    ========================================================================== */
+/* global window, document, navigator, fetch, AbortController, localStorage,
+   sessionStorage, setTimeout, clearTimeout, Blob, URL, FileReader, Notification */
 
 (function () {
     'use strict';
 
     const Storage = window.HomeWiseStorage;
     const Charts = window.HomeWiseCharts;
-    const AdsUpdate = window.HomeWiseAdsUpdate;
     const SelfHeal = window.HomeWiseSelfHeal;
+    const Api = window.HomeWiseApi;
 
     const SYNC_ENDPOINT = '/api/v1/sync';
     const CHANNELS = ['M-Pesa', 'Airtel Money', 'Espèces'];
+    const AUTH_TOKEN_KEY = 'homewise_api_token';
+    const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+    const JC_CONFIG = Object.freeze({
+        name: 'JC',
+        fullName: 'Assistante budgétaire Jécolia',
+        primeOnly: true,
+        upgradeTab: 'compte',
+        launcherLabel: 'Demander à JC',
+        unavailableMessage: 'JC est réservée aux comptes Prime.'
+    });
 
+    let root = null;
+    let authTokenMemory = '';
     let deferredInstallPrompt = null;
+    let passwordResetToken = '';
+    let verifiedPrimeAccountId = null;
+    let currentEntryTab = 'entree';
+    let currentNavTab = 'accueil';
+    let currentPortalPane = 0;
+    let matelasActionMode = null;
+    let syncRunning = false;
+
+    function isSafeKey(key) {
+        return typeof key === 'string' && key.length > 0 && !DANGEROUS_KEYS.has(key);
+    }
+
     window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
         deferredInstallPrompt = e;
     });
 
     async function triggerPwaInstall() {
-        if (deferredInstallPrompt) {
-            deferredInstallPrompt.prompt();
-            await deferredInstallPrompt.userChoice;
-            deferredInstallPrompt = null;
+        if (!deferredInstallPrompt) {
+            showToast('Pour installer HomeWise, ouvre le menu du navigateur puis choisis « Installer l’application ».', 'info');
             return;
         }
-        showToast('Menu navigateur (⋮ ou Partager) → « Installer l’application » ou « Ajouter à l’écran d’accueil ».');
+
+        const installPrompt = deferredInstallPrompt;
+        deferredInstallPrompt = null;
+        try {
+            await installPrompt.prompt();
+            const choice = await installPrompt.userChoice;
+            showToast(choice?.outcome === 'accepted'
+                ? 'Installation de HomeWise lancée.'
+                : 'Installation annulée.');
+        } catch (error) {
+            console.warn('[HomeWise] Installation PWA impossible :', error);
+            showToast('Installation indisponible pour le moment. Utilise le menu du navigateur.', 'warning');
+        }
     }
+
+    async function enableBudgetNotifications() {
+        if (!('Notification' in window)) {
+            showToast('Les notifications ne sont pas prises en charge par ce navigateur.', 'warning');
+            return;
+        }
+
+        if (window.Notification.permission === 'denied') {
+            showToast('Les notifications sont bloquées dans les réglages du navigateur.', 'warning');
+            return;
+        }
+
+        try {
+            const permission = window.Notification.permission === 'granted'
+                ? 'granted'
+                : await window.Notification.requestPermission();
+            if (permission !== 'granted') {
+                showToast('Autorisation des notifications non accordée.', 'warning');
+                return;
+            }
+
+            const button = document.getElementById('btn-enable-notifications');
+            if (button) button.textContent = 'Rappels activés';
+            showToast('Notifications activées pour les échéances HomeWise.');
+        } catch (error) {
+            console.warn('[HomeWise] Autorisation des notifications impossible :', error);
+            showToast('Impossible d’activer les notifications sur cet appareil.', 'warning');
+        }
+    }
+
+    function getAuthToken() {
+        try {
+            return sessionStorage.getItem(AUTH_TOKEN_KEY) || authTokenMemory || '';
+        } catch (_) {
+            return authTokenMemory || '';
+        }
+    }
+
+    function setAuthToken(token) {
+        authTokenMemory = token || '';
+        if (root) delete root.authToken;
+        try {
+            if (token) sessionStorage.setItem(AUTH_TOKEN_KEY, token);
+            else sessionStorage.removeItem(AUTH_TOKEN_KEY);
+        } catch (_) {}
+    }
+
+    async function apiRequest(method, path, body, authRequired, timeoutMs) {
+        const headers = {};
+        if (body !== undefined) headers['Content-Type'] = 'application/json';
+        const token = getAuthToken();
+        if (authRequired && token) headers.Authorization = `Bearer ${token}`;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            const response = await fetch(Api ? Api.resolve(path) : path, {
+                method,
+                headers,
+                body: body !== undefined ? JSON.stringify(body) : undefined,
+                signal: controller.signal
+            });
+            let data = {};
+            try { data = await response.json(); } catch (_) {}
+            return { ok: response.ok, status: response.status, data };
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    const postApi = (path, body, authRequired = false) => apiRequest('POST', path, body, authRequired, 5000);
+    const getApi = (path, authRequired = false) => apiRequest('GET', path, undefined, authRequired, 8000);
 
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
         navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -41,204 +147,393 @@
         return status || 'En attente';
     }
 
-    function createAccountData(opts) {
-        const refCurrency = opts.currency === 'CDF' ? 'CDF' : 'USD';
-        const defaultTarget = refCurrency === 'USD' ? 20 : 56000;
-        const initialReserve = Number(opts.matelasBalance ?? 0) || 0;
-        const studentId = opts.studentId || opts.accountId || Storage.generateUuid();
-        const authSalt = opts.authSalt || Storage.generateSalt();
-        const rawPin = String(opts.pin || '1234').slice(0, 4);
-        const rawPass = opts.password || rawPin;
-        const nowIso = opts.updatedAt || new Date().toISOString();
 
-        return {
-            studentId,
-            accountId: studentId,
-            name: opts.name,
-            contact: opts.contact,
-            authSalt,
-            passwordHash: opts.passwordHash || Storage.fallbackHashHex(`${authSalt}:${rawPass}`),
-            pinHash: opts.pinHash || Storage.fallbackHashHex(`${authSalt}:${rawPin}`),
-            pinHint: opts.pinHint || rawPin,
-            university: opts.university || 'Université de Kinshasa (UNIKIN)',
-            level: opts.level || 'L2 Sciences',
-            matricule: opts.matricule || ('ETU-2026-' + Math.floor(15000 + Math.random() * 84999)),
-            academicYear: opts.academicYear || '2026-2027',
-            verificationStatus: opts.verificationStatus || 'verifie',
-            isSynced: Boolean(opts.isSynced),
-            updatedAt: nowIso,
-            lastSyncAt: opts.lastSyncAt || null,
-            simDay: 1,
-            challenge: { streakDays: 0, bestStreak: 0, validatedDays: [], shield7dUnlocked: false },
-            settings: {
-                currency: refCurrency,
-                rate: Math.max(100, Number(opts.rate) || 2800),
-                rhythmThreshold: 0.80,
-                weekDaysRemaining: 6,
-                weeklyBudgetAnchor: 45
-            },
-            activePeriodId: 'per-s1-cours',
-            periods: [
-                { id: 'per-s1-cours', label: 'Semestre 1 - Cours', type: 'cours' },
-                { id: 'per-examens', label: 'Session Examens', type: 'examens' },
-                { id: 'per-vacances', label: 'Vacances', type: 'vacances' }
-            ],
-            channelBalances: {
-                'M-Pesa': Number(opts.mpesaBalance ?? 0) || 0,
-                'Airtel Money': Number(opts.airtelBalance ?? 0) || 0,
-                'Espèces': Number(opts.cashBalance ?? 0) || 0
-            },
-            matelas: {
-                id: Storage.generateUuid(),
-                studentId,
-                protected: true,
-                balance: initialReserve,
-                target: Number(opts.matelasTarget ?? defaultTarget) || defaultTarget,
-                needsReconstitutionAlert: false,
-                history: initialReserve > 0 ? [{
-                    id: Storage.generateUuid(),
-                    day: 1,
-                    kind: 'topup',
-                    amount: initialReserve,
-                    currency: refCurrency,
-                    channel: 'Matelas Unforeseen',
-                    reason: 'Matelas unforeseen protégé initial'
-                }] : []
-            },
-            entries: [],
-            reminders: [],
-            syncQueue: [],
-            syncedKeys: []
-        };
+function createAccountData(opts = {}) {
+
+    // ---------------------------------------------------------
+    // 1. Vérification des options reçues
+    // ---------------------------------------------------------
+
+    if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+        opts = {};
     }
+
+    // Convertit une valeur en nombre et applique des limites.
+    function safeNumber(value, fallback, min = 0) {
+        if (typeof value !== 'number' && typeof value !== 'string') return fallback;
+        if (typeof value === 'string' && value.trim() === '') return fallback;
+        const number = Number(value);
+
+        if (!Number.isFinite(number) || number < min) {
+            return fallback;
+        }
+
+        return number;
+    }
+
+    // ---------------------------------------------------------
+    // 2. Configuration générale du compte
+    // ---------------------------------------------------------
+
+    const refCurrency = opts.currency === 'CDF' ? 'CDF' : 'USD';
+
+    const defaultTarget = refCurrency === 'USD' ? 20 : 56000;
+
+    const defaultWeeklyBudget = refCurrency === 'USD' ? 45 : 126000;
+
+    const requestedStudentId =
+        typeof opts.studentId === 'string' && opts.studentId.trim()
+            ? opts.studentId.trim()
+            : typeof opts.accountId === 'string' && opts.accountId.trim()
+                ? opts.accountId.trim()
+                : '';
+    const studentId = isSafeKey(requestedStudentId)
+        ? requestedStudentId
+        : Storage.generateUuid();
+
+    const authSalt =
+        typeof opts.authSalt === 'string' && opts.authSalt
+            ? opts.authSalt
+            : Storage.generateSalt();
+
+    const nowIso =
+        typeof opts.updatedAt === 'string' && !Number.isNaN(Date.parse(opts.updatedAt))
+            ? opts.updatedAt
+            : new Date().toISOString();
+
+    // ---------------------------------------------------------
+    // 3. Informations d'authentification
+    // ---------------------------------------------------------
+
+    const pinSeed = Number.parseInt(Storage.generateSalt().slice(0, 8), 16);
+    const generatedPin = String(
+        Number.isFinite(pinSeed) ? pinSeed % 10000 : Math.floor(Math.random() * 10000)
+    ).padStart(4, '0');
+    const suppliedPin = opts.pin === undefined || opts.pin === null
+        ? ''
+        : String(opts.pin).trim();
+    // Keep PINs exactly four digits. Never truncate a longer or malformed value.
+    const rawPin = /^\d{4}$/.test(suppliedPin) ? suppliedPin : generatedPin;
+
+    const rawPass =
+        opts.password !== undefined &&
+        opts.password !== null &&
+        String(opts.password) !== ''
+            ? String(opts.password)
+            : Storage.generateUuid();
+
+    const passwordHash =
+        typeof opts.passwordHash === 'string' && opts.passwordHash
+            ? opts.passwordHash
+            : Storage.fallbackHashHex(`${authSalt}:${rawPass}`);
+
+    const pinHash =
+        typeof opts.pinHash === 'string' && opts.pinHash
+            ? opts.pinHash
+            : Storage.fallbackHashHex(`${authSalt}:${rawPin}`);
+
+    // ---------------------------------------------------------
+    // 4. Soldes financiers initiaux
+    // ---------------------------------------------------------
+
+    const initialReserve = safeNumber(
+        opts.matelasBalance,
+        0
+    );
+
+    const matelasTarget = safeNumber(
+        opts.matelasTarget,
+        defaultTarget,
+        Number.EPSILON
+    );
+
+    const rate = safeNumber(
+        opts.rate,
+        2800,
+        100
+    );
+
+    const mpesaBalance = safeNumber(
+        opts.mpesaBalance,
+        0
+    );
+
+    const airtelBalance = safeNumber(
+        opts.airtelBalance,
+        0
+    );
+
+    const cashBalance = safeNumber(
+        opts.cashBalance,
+        0
+    );
+
+    // ---------------------------------------------------------
+    // 5. Construction du compte
+    // ---------------------------------------------------------
+
+    return {
+        studentId,
+        accountId: studentId,
+
+        name:
+            typeof opts.name === 'string' && opts.name.trim()
+                ? opts.name.trim()
+                : 'Profil local',
+
+        contact:
+            typeof opts.contact === 'string'
+                ? opts.contact.trim()
+                : '',
+
+        authSalt,
+        passwordHash,
+        pinHash,
+
+        university:
+            typeof opts.university === 'string' && opts.university.trim()
+                ? opts.university.trim()
+                : 'Université de Kinshasa (UNIKIN)',
+
+        level:
+            typeof opts.level === 'string' && opts.level.trim()
+                ? opts.level.trim()
+                : 'L2 Sciences',
+
+        matricule:
+            typeof opts.matricule === 'string' && opts.matricule.trim()
+                ? opts.matricule.trim()
+                : (
+                    'ETU-2026-' +
+                    Math.floor(15000 + Math.random() * 84999)
+                ),
+
+        academicYear:
+            typeof opts.academicYear === 'string' && opts.academicYear.trim()
+                ? opts.academicYear.trim()
+                : '2026-2027',
+
+        // Un compte nouvellement créé reste en attente
+        // sauf si un statut explicite est fourni.
+        verificationStatus:
+            typeof opts.verificationStatus === 'string'
+                ? opts.verificationStatus
+                : 'en_attente',
+
+        isSynced: Boolean(opts.isSynced),
+
+        updatedAt: nowIso,
+
+        lastSyncAt:
+            typeof opts.lastSyncAt === 'string'
+                ? opts.lastSyncAt
+                : null,
+
+        simDay: 1,
+
+        // -----------------------------------------------------
+        // 6. Défi de discipline budgétaire
+        // -----------------------------------------------------
+
+        challenge: {
+            streakDays: 0,
+            bestStreak: 0,
+            validatedDays: [],
+            shield7dUnlocked: false
+        },
+
+        // -----------------------------------------------------
+        // 7. Paramètres financiers
+        // -----------------------------------------------------
+
+        settings: {
+            currency: refCurrency,
+            rate,
+            rhythmThreshold: 0.80,
+            weekDaysRemaining: 6,
+            weeklyBudgetAnchor: safeNumber(
+                opts.weeklyBudgetAnchor,
+                defaultWeeklyBudget,
+                Number.EPSILON
+            )
+        },
+
+        // -----------------------------------------------------
+        // 8. Périodes académiques
+        // -----------------------------------------------------
+
+        activePeriodId: 'per-s1-cours',
+
+        periods: [
+            {
+                id: 'per-s1-cours',
+                label: 'Semestre 1 - Cours',
+                type: 'cours'
+            },
+            {
+                id: 'per-examens',
+                label: 'Session Examens',
+                type: 'examens'
+            },
+            {
+                id: 'per-vacances',
+                label: 'Vacances',
+                type: 'vacances'
+            }
+        ],
+
+        // -----------------------------------------------------
+        // 9. Répartition des soldes par canal
+        // -----------------------------------------------------
+
+        channelBalances: {
+            'M-Pesa': mpesaBalance,
+            'Airtel Money': airtelBalance,
+            'Espèces': cashBalance
+        },
+
+        // -----------------------------------------------------
+        // 10. Matelas de sécurité
+        // -----------------------------------------------------
+
+        matelas: {
+            id: Storage.generateUuid(),
+            studentId,
+
+            protected: true,
+
+            balance: initialReserve,
+
+            target: matelasTarget,
+
+            needsReconstitutionAlert: false,
+
+            history: initialReserve > 0
+                ? [
+                    {
+                        id: Storage.generateUuid(),
+                        day: 1,
+                        kind: 'topup',
+                        amount: initialReserve,
+                        currency: refCurrency,
+                        channel: 'Matelas Unforeseen',
+                        reason: 'Matelas unforeseen protégé initial'
+                    }
+                ]
+                : []
+        },
+
+        // -----------------------------------------------------
+        // 11. Données de gestion
+        // -----------------------------------------------------
+
+        entries: [],
+
+        reminders: [],
+
+        collections: [],
+
+        // -----------------------------------------------------
+        // 12. Statut Premium
+        // -----------------------------------------------------
+
+        isPro: Boolean(opts.isPro),
+
+        proRequestStatus:
+            typeof opts.proRequestStatus === 'string'
+                ? opts.proRequestStatus
+                : null,
+
+        // -----------------------------------------------------
+        // 13. Synchronisation
+        // -----------------------------------------------------
+
+        syncQueue: [],
+
+        syncedKeys: []
+    };
+}
+
 
     async function hydrateAccountHashes(acc, rawPin, rawPassword) {
         if (!acc.authSalt) acc.authSalt = Storage.generateSalt();
-        if (rawPin) {
-            acc.pinHash = await Storage.hashSecret(rawPin, acc.authSalt);
-            acc.pinHint = String(rawPin).slice(0, 4);
-        }
-        if (rawPassword) {
-            acc.passwordHash = await Storage.hashSecret(rawPassword, acc.authSalt);
-        }
+        if (rawPin) acc.pinHash = await Storage.hashSecret(rawPin, acc.authSalt);
+        if (rawPassword) acc.passwordHash = await Storage.hashSecret(rawPassword, acc.authSalt);
     }
 
     function createDefaultRootState() {
-        const acc1 = createAccountData({
-            studentId: 'stu-15001',
-            name: 'Grâce K.',
-            contact: '+243 81 420 1190',
-            password: 'homewise2026',
-            pin: '1234',
-            university: 'UNIKIN — Faculté des Sciences',
-            level: 'L2 Informatique',
-            matricule: 'UNIK-2026-15001',
-            academicYear: '2026-2027',
-            verificationStatus: 'verifie',
-            isSynced: true,
-            lastSyncAt: 'Jour 1 • 08:00',
-            mpesaBalance: 20,
-            matelasBalance: 15,
-            matelasTarget: 20
-        });
-
-        const acc2 = createAccountData({
-            studentId: 'stu-15002',
-            name: 'Patrick M.',
-            contact: 'patrick.m@etudiant-rdc.cd',
-            password: 'homewise2026',
-            pin: '5678',
-            university: 'ISC Kinshasa',
-            level: 'Bac 3 Finance',
-            matricule: 'ISC-2026-15002',
-            academicYear: '2026-2027',
+        const initialAccount = createAccountData({
+            studentId: Storage.generateUuid(),
+            name: 'Profil local',
+            contact: '',
+            password: Storage.generateUuid(),
             verificationStatus: 'en_attente',
-            isSynced: false,
-            currency: 'CDF',
-            rate: 2800,
-            mpesaBalance: 42000,
-            cashBalance: 15000,
-            matelasBalance: 28000,
-            matelasTarget: 56000
+            isSynced: false
         });
-
-        const state = {
+        return {
             isOnline: false,
             isAuthenticated: false,
             isLocked: false,
             viewportMode: 'compact',
             theme: 'light',
-            activeAccountId: acc1.studentId,
-            accounts: {
-                [acc1.studentId]: acc1,
-                [acc2.studentId]: acc2
-            }
+            activeAccountId: initialAccount.studentId,
+            accounts: { [initialAccount.studentId]: initialAccount }
         };
-        AdsUpdate.ensureAdQueueState(state);
-        return state;
     }
 
     function normalizeRootObject(parsed, fallback) {
-        if (!parsed || typeof parsed !== 'object' || !parsed.accounts) return fallback;
-        const normalized = {
+        if (!parsed || typeof parsed !== 'object' || !parsed.accounts || typeof parsed.accounts !== 'object') {
+            return fallback;
+        }
+        const accounts = {};
+        for (const [key, account] of Object.entries(parsed.accounts)) {
+            if (!isSafeKey(key) || !account || typeof account !== 'object') continue;
+            const copy = { ...account };
+            delete copy.pinHint;
+            accounts[key] = copy;
+        }
+        const ids = Object.keys(accounts);
+        if (!ids.length) return fallback;
+        return {
             isOnline: typeof parsed.isOnline === 'boolean' ? parsed.isOnline : fallback.isOnline,
             isAuthenticated: typeof parsed.isAuthenticated === 'boolean' ? parsed.isAuthenticated : false,
             isLocked: Boolean(parsed.isLocked),
             viewportMode: parsed.viewportMode === 'fullscreen' ? 'fullscreen' : 'compact',
             theme: parsed.theme === 'dark' ? 'dark' : 'light',
-            activeAccountId: parsed.accounts[parsed.activeAccountId] ? parsed.activeAccountId : fallback.activeAccountId,
-            accounts: parsed.accounts,
-            adSystem: parsed.adSystem || null
+            activeAccountId: isSafeKey(parsed.activeAccountId) && accounts[parsed.activeAccountId]
+                ? parsed.activeAccountId
+                : ids[0],
+            accounts
         };
-        AdsUpdate.ensureAdQueueState(normalized);
-        return normalized;
     }
 
-    let root = Storage.loadFromLocalSync(createDefaultRootState, normalizeRootObject);
+    root = Storage.loadFromLocalSync(createDefaultRootState, normalizeRootObject);
     if (SelfHeal) {
         root = SelfHeal.runFullSystemRepair(root, createDefaultRootState).repairedRoot;
     }
-    let currentEntryTab = 'entree';
-    let currentNavTab = 'accueil';
-    let currentPortalPane = 0;
-    let matelasActionMode = null;
 
     function saveRootState() {
         return Storage.saveToLocalAndIdb(root);
     }
 
-    async function initDefaultHashesIfNeeded() {
-        const defaults = {
-            'stu-15001': { pin: '1234', pass: 'homewise2026' },
-            'stu-15002': { pin: '5678', pass: 'homewise2026' }
-        };
-        let updated = false;
-        for (const [id, creds] of Object.entries(defaults)) {
-            const acc = root.accounts[id];
-            if (acc && (!acc.pinHash || !acc.passwordHash)) {
-                await hydrateAccountHashes(acc, creds.pin, creds.pass);
-                updated = true;
-            }
-        }
-        if (updated) saveRootState();
-    }
-
     function applyTheme(themeName) {
         const mode = themeName === 'dark' ? 'dark' : 'light';
         document.documentElement.setAttribute('data-theme', mode);
+        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', mode === 'dark' ? '#090D16' : '#123A63');
         root.theme = mode;
         const btnTheme = document.getElementById('btn-toggle-theme');
         if (btnTheme) btnTheme.textContent = mode === 'dark' ? 'Clair' : 'Sombre';
     }
 
     function setViewportMode(mode) {
+        const targetMode = mode === 'fullscreen' ? 'fullscreen' : 'compact';
         const appEl = document.getElementById('app');
         const btn = document.getElementById('btn-viewport-mode');
         const portalBtn = document.getElementById('portal-btn-viewport');
         const navInner = document.querySelector('#official-bottom-nav > div');
         if (!appEl) return;
 
-        if (mode === 'fullscreen') {
+        if (targetMode === 'fullscreen') {
             appEl.classList.remove('compact-mode');
             appEl.classList.add('fullscreen-mobile-mode');
             if (btn) btn.textContent = 'Plein écran';
@@ -251,7 +546,7 @@
             if (portalBtn) portalBtn.textContent = 'Centré';
             if (navInner) navInner.style.maxWidth = '452px';
         }
-        root.viewportMode = mode;
+        root.viewportMode = targetMode;
     }
 
     function setBottomNavTab(tabName) {
@@ -263,23 +558,26 @@
             compte: document.getElementById('tab-view-compte')
         };
         Object.entries(views).forEach(([key, el]) => {
-            if (el) {
-                const show = key === tabName;
-                el.classList.toggle('hidden', !show);
-                if (show) {
-                    el.classList.remove('tab-pane');
-                    void el.offsetWidth;
-                    el.classList.add('tab-pane');
-                }
+            if (!el) return;
+            const show = key === tabName;
+            el.classList.toggle('hidden', !show);
+            el.setAttribute('aria-hidden', String(!show));
+            if (show) {
+                el.classList.remove('tab-pane');
+                void el.offsetWidth;
+                el.classList.add('tab-pane');
             }
         });
-        document.querySelectorAll('.bottom-nav-btn').forEach(btn => {
-            btn.classList.toggle('active', btn.dataset.navTab === tabName);
+        document.querySelectorAll('.bottom-nav-btn').forEach((btn) => {
+            const active = btn.dataset.navTab === tabName;
+            btn.classList.toggle('active', active);
+            if (active) btn.setAttribute('aria-current', 'page');
+            else btn.removeAttribute('aria-current');
         });
     }
 
     function getActiveAccount() {
-        if (!root.accounts[root.activeAccountId]) {
+        if (!isSafeKey(root.activeAccountId) || !Object.prototype.hasOwnProperty.call(root.accounts, root.activeAccountId)) {
             root.activeAccountId = Object.keys(root.accounts)[0];
         }
         return root.accounts[root.activeAccountId];
@@ -297,11 +595,12 @@
     }
 
     function escapeHtml(str) {
-        return String(str || '')
+        return String(str ?? '')
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     function enqueueSyncOperation(acc, opType, payload) {
@@ -319,56 +618,135 @@
     }
 
     async function tryPostBatchToBackend(acc, batchItems) {
-        if (!batchItems.length) return { ok: true, remote: false };
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        // Les empreintes de mot de passe et de PIN ne quittent jamais l'appareil.
+        const { passwordHash, pinHash, authSalt, ...safeSnapshot } = acc;
         try {
-            const res = await fetch(SYNC_ENDPOINT, {
+            const res = await fetch(Api ? Api.resolve(SYNC_ENDPOINT) : SYNC_ENDPOINT, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {})
+                },
                 body: JSON.stringify({
                     studentId: acc.studentId,
                     matricule: acc.matricule,
-                    operations: batchItems
+                    operations: batchItems,
+                    snapshot: safeSnapshot,
+                    baseUpdatedAt: acc.remoteSnapshotUpdatedAt || null
                 }),
-                signal: controller ? controller.signal : undefined
+                signal: controller.signal
             });
-            if (timer) clearTimeout(timer);
-            if (!res.ok) return { ok: false, remote: false };
-            return { ok: true, remote: true };
+            let data = {};
+            try { data = await res.json(); } catch (_) {}
+            if (!res.ok) {
+                return { ok: false, remote: false, reason: `http_${res.status}`, status: res.status, data };
+            }
+            acc.remoteSnapshotUpdatedAt = data.updatedAt || data.snapshotUpdatedAt || new Date().toISOString();
+            return { ok: true, remote: true, data };
         } catch (_) {
-            if (timer) clearTimeout(timer);
-            return { ok: true, remote: false };
+            return { ok: false, remote: false, reason: 'network_or_api_unavailable' };
+        } finally {
+            clearTimeout(timer);
         }
     }
 
+    // Une seule synchronisation à la fois, et seulement avec un compte cloud connecté.
     async function runIdempotentSync() {
+        if (syncRunning || !getAuthToken()) return;
+        syncRunning = true;
+        try {
+            await performSync();
+        } finally {
+            syncRunning = false;
+        }
+    }
+
+    async function performSync() {
         const acc = getActiveAccount();
         if (!root.isOnline) {
             showToast('Mode hors ligne actif : active « En ligne » pour synchroniser.', 'warning');
             return;
         }
         const pending = acc.syncQueue.slice();
-        let processedCount = 0;
-        for (const item of pending) {
-            if (!acc.syncedKeys.includes(item.syncKey)) {
-                acc.syncedKeys.push(item.syncKey);
-                processedCount++;
-            }
-        }
+        const processedCount = pending.filter((item) => !acc.syncedKeys.includes(item.syncKey)).length;
         const backendResult = await tryPostBatchToBackend(acc, pending);
-        acc.syncQueue = [];
-        acc.isSynced = true;
+
+        if (!backendResult.ok) {
+            acc.isSynced = false;
+            saveRootState();
+            render();
+            if (backendResult.status === 409 && backendResult.data?.snapshot) {
+                // Copie de sécurité de la version locale avant de la remplacer.
+                try {
+                    localStorage.setItem('homewise-conflit-' + acc.studentId, JSON.stringify(acc));
+                } catch (_) {
+                    showToast('Copie locale impossible : rien n’a été remplacé.', 'error');
+                    return;
+                }
+                await restoreCloudAccount(acc, backendResult.data.snapshot, null, null, backendResult.data.updatedAt);
+                render();
+                showToast('Conflit détecté : version distante chargée. Votre version locale est gardée en copie.', 'warning');
+                return;
+            }
+            showToast('Synchronisation impossible : les opérations restent dans la file pour une nouvelle tentative.', 'warning');
+            return;
+        }
+
+        // Seules les opérations réellement envoyées quittent la file.
+        const sentKeys = new Set(pending.map((item) => item.syncKey));
+        for (const key of sentKeys) {
+            if (!acc.syncedKeys.includes(key)) acc.syncedKeys.push(key);
+        }
+        acc.syncQueue = acc.syncQueue.filter((item) => !sentKeys.has(item.syncKey));
+        acc.isSynced = acc.syncQueue.length === 0;
         acc.updatedAt = new Date().toISOString();
         acc.lastSyncAt = backendResult.remote ? `Jour ${acc.simDay} • Cloud PG OK` : `Jour ${acc.simDay} • IndexedDB OK`;
 
-        // Accumulation silencieuse d'une publicité différée lors de la synchronisation
-        const adAcc = AdsUpdate.accumulateSilentAdWhenOnline(root, 'sync_batch');
         saveRootState();
         render();
+        if (backendResult.remote && getAuthToken()) {
+            try {
+                const statusResult = await getApi('/api/v1/account/status', true);
+                if (statusResult.ok) {
+                    acc.primeMerit = statusResult.data.merit || acc.primeMerit || null;
+                    saveRootState();
+                    render();
+                }
+            } catch (_) {}
+        }
         showToast(processedCount > 0
-            ? `Synchronisé : ${processedCount} opération(s). Zéro pub affichée (file : ${adAcc.count}/${AdsUpdate.MAX_ADS_CAP}).`
-            : `Compte synchronisé. Zéro pub affichée maintenant (file mise à jour : ${adAcc.count}/${AdsUpdate.MAX_ADS_CAP}).`);
+            ? `Synchronisé : ${processedCount} opération(s) confirmée(s).`
+            : 'Compte synchronisé.');
+    }
+
+    async function restoreCloudAccount(acc, snapshot, password, pin, updatedAt) {
+        if (!snapshot || typeof snapshot !== 'object') return false;
+        const preserved = {
+            authSalt: acc.authSalt,
+            passwordHash: acc.passwordHash,
+            pinHash: acc.pinHash,
+            syncQueue: Array.isArray(acc.syncQueue) ? acc.syncQueue : [],
+            syncedKeys: Array.isArray(acc.syncedKeys) ? acc.syncedKeys : [],
+            isPro: Boolean(acc.isPro),
+            proRequestStatus: acc.proRequestStatus,
+            primeMerit: acc.primeMerit || null
+        };
+        Object.assign(acc, snapshot);
+        Object.assign(acc, preserved);
+        acc.studentId = remoteUserId(acc, snapshot);
+        acc.accountId = acc.studentId;
+        acc.isSynced = preserved.syncQueue.length === 0;
+        acc.remoteSnapshotUpdatedAt = updatedAt || acc.remoteSnapshotUpdatedAt || null;
+        if (SelfHeal) SelfHeal.repairAccountIntegrity(acc);
+        await hydrateAccountHashes(acc, pin || null, password);
+        saveRootState();
+        return true;
+    }
+
+    function remoteUserId(acc, snapshot) {
+        return snapshot.studentId || snapshot.accountId || acc.studentId;
     }
 
     function convertAmount(amount, fromCurrency, toCurrency, rate) {
@@ -388,11 +766,214 @@
         return Math.round(val).toLocaleString('fr-FR') + ' FC';
     }
 
+    // ===== FIN DE LA PARTIE 1 : la partie 2 se colle juste en dessous =====
+    // ===== PARTIE 2 : assistante JC, rythme budgétaire, écrans =====
+
+    function canUseJc(acc) {
+        return !JC_CONFIG.primeOnly || Boolean(
+            root.isAuthenticated &&
+            getAuthToken() &&
+            verifiedPrimeAccountId === acc?.studentId
+        );
+    }
+
+    function configureJcInterface(acc) {
+        const available = canUseJc(acc);
+        const launcher = document.getElementById('jc-assistant-launcher');
+        const navJc = document.querySelector('[data-nav-tab="jc"]');
+        const panel = document.getElementById('jc-assistant-panel');
+
+        if (launcher) {
+            launcher.classList.toggle('hidden', !root.isAuthenticated);
+            const label = launcher.querySelector('span:last-child');
+            if (label) label.textContent = available ? JC_CONFIG.launcherLabel : 'JC — Réservée Prime';
+            launcher.setAttribute('aria-disabled', available ? 'false' : 'true');
+        }
+        if (navJc) {
+            navJc.classList.toggle('jc-disabled', !available);
+            navJc.setAttribute('aria-disabled', available ? 'false' : 'true');
+            const label = navJc.querySelector('span:last-child');
+            if (label) label.textContent = available ? JC_CONFIG.name : 'JC · Prime';
+        }
+        if (!available && panel) panel.classList.add('hidden');
+    }
+
+    function addJcMessage(message, sender = 'assistant') {
+        const messages = document.getElementById('jc-assistant-messages');
+        if (!messages) return null;
+        const item = document.createElement('div');
+        item.className = `jc-message jc-message--${sender}`;
+        item.textContent = String(message || '');
+        messages.appendChild(item);
+        messages.scrollTop = messages.scrollHeight;
+        return item;
+    }
+
+    function plural(count, word) {
+        return `${count} ${word}${count > 1 ? 's' : ''}`;
+    }
+
+    let jcProviderRefreshPromise = null;
+    async function refreshJcProviders() {
+        const select = document.getElementById('jc-provider-select');
+        const status = document.getElementById('jc-provider-status');
+        if (!select || !status || jcProviderRefreshPromise) return jcProviderRefreshPromise;
+        status.textContent = 'Vérification des fournisseurs disponibles…';
+        jcProviderRefreshPromise = (async () => {
+            try {
+                const result = await getApi('/api/v1/jc/providers', true);
+                if (!result.ok) {
+                    select.disabled = true;
+                    status.textContent = result.status === 403
+                        ? 'L’accès Prime doit être confirmé par le serveur.'
+                        : 'Impossible de vérifier les fournisseurs IA.';
+                    return;
+                }
+                const labels = { gemini: 'Gemini', claude: 'Claude', openai: 'ChatGPT' };
+                select.replaceChildren(new Option('Automatique', 'auto'));
+                const providers = Array.isArray(result.data.providers) ? result.data.providers : [];
+                providers.forEach((provider) => {
+                    if (!labels[provider.id]) return;
+                    select.add(new Option(labels[provider.id], provider.id));
+                });
+                select.disabled = providers.length === 0;
+                status.textContent = providers.length
+                    ? `Fournisseur(s) disponible(s) : ${providers.map((item) => labels[item.id]).filter(Boolean).join(', ')}. Ta question ne part qu’avec le consentement ci-dessus.`
+                    : 'Aucun fournisseur IA n’est configuré sur le serveur. L’analyse locale reste disponible.';
+                const localStatus = document.querySelector('.jc-local-status');
+                if (localStatus) localStatus.textContent = providers.length
+                    ? 'Fonction Prime : analyse locale par défaut, IA externe sur consentement.'
+                    : 'Mode local : aucun fournisseur IA externe n’est configuré.';
+            } catch (_) {
+                select.disabled = true;
+                status.textContent = 'Serveur IA inaccessible. L’analyse locale reste disponible.';
+                const localStatus = document.querySelector('.jc-local-status');
+                if (localStatus) localStatus.textContent = 'Serveur IA inaccessible : l’analyse locale reste disponible.';
+            } finally {
+                jcProviderRefreshPromise = null;
+            }
+        })();
+        return jcProviderRefreshPromise;
+    }
+
+    function buildJcBudgetContext(acc) {
+        const rhythm = computeRhythm(acc);
+        const reminders = (acc.reminders || [])
+            .filter((item) => item.etat !== 'confirme' && item.etat !== 'annule')
+            .map((item) => Math.max(0, (Number(item.dueDay) || acc.simDay) - acc.simDay));
+        return {
+            currency: acc.settings.currency === 'USD' ? 'USD' : 'CDF',
+            available: Math.round(rhythm.available * 100) / 100,
+            spent: Math.round(rhythm.spent * 100) / 100,
+            dailyLimit: Math.round((rhythm.available / rhythm.daysLeft) * 100) / 100,
+            daysLeft: rhythm.daysLeft,
+            reminderCount: reminders.length,
+            nearestReminderDays: reminders.length ? Math.min(...reminders) : null
+        };
+    }
+
+    async function askExternalJcQuestion(question) {
+        const thinkingMessage = addJcMessage('JC prépare une analyse approfondie…', 'assistant');
+        const shareBudget = document.getElementById('jc-share-budget')?.checked === true;
+        const body = {
+            question,
+            provider: document.getElementById('jc-provider-select')?.value || 'auto',
+            depth: document.getElementById('jc-depth-select')?.value || 'balanced',
+            externalConsent: true,
+            shareBudget,
+            ...(shareBudget ? { budgetContext: buildJcBudgetContext(getActiveAccount()) } : {})
+        };
+        try {
+            const result = await apiRequest('POST', '/api/v1/jc/ask', body, true, 45000);
+            if (!result.ok) {
+                const messages = {
+                    jc_provider_not_configured: 'Aucun fournisseur IA n’est configuré côté serveur. Désactive l’envoi externe pour utiliser le mode local.',
+                    jc_provider_unavailable: 'Le fournisseur sélectionné n’est pas disponible. Choisis Automatique ou un fournisseur configuré.',
+                    provider_rate_limited: 'Le fournisseur IA est temporairement limité. Réessaie plus tard.'
+                };
+                throw new Error(messages[result.data.code] || result.data.error || 'JC ne peut pas joindre le fournisseur IA.');
+            }
+            const providerNames = { gemini: 'Gemini', claude: 'Claude', openai: 'ChatGPT' };
+            if (thinkingMessage) {
+                const detail = `${providerNames[result.data.provider] || 'IA'}${result.data.model ? ` · ${result.data.model}` : ''}`;
+                thinkingMessage.textContent = `${result.data.answer}\n\nRéponse fournie par ${detail}.`;
+            }
+        } catch (error) {
+            if (thinkingMessage) thinkingMessage.textContent = error.message || 'Connexion IA impossible. Tu peux désactiver l’envoi externe pour revenir au mode local.';
+        }
+    }
+
+    function routeJcQuestion(question) {
+        if (document.getElementById('jc-external-consent')?.checked) {
+            void askExternalJcQuestion(question);
+        } else {
+            void answerJcQuestion(question);
+        }
+    }
+
+    async function answerJcQuestion(question) {
+        const thinkingMessage = addJcMessage('JC vérifie vos données budgétaires locales…', 'assistant');
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        const acc = getActiveAccount();
+        const rhythm = computeRhythm(acc);
+        const ref = acc.settings.currency;
+        const text = String(question || '').trim().toLowerCase();
+        let answer = '';
+
+        if (text.includes('acheter') || text.includes('achat') || text.includes('dépens')) {
+            if (rhythm.available <= 0.009) {
+                answer = 'Pour l’instant, JC vous conseille de ne pas acheter : votre solde courant est épuisé. Protégez d’abord le matelas et les échéances à venir.';
+            } else {
+                const daily = rhythm.available / rhythm.daysLeft;
+                answer = `Oui, seulement si l’achat reste compatible avec votre limite quotidienne de ${formatMoney(daily, ref)}. Vous disposez actuellement de ${formatMoney(rhythm.available, ref)} pour ${plural(rhythm.daysLeft, 'jour')}.`;
+            }
+        } else if (text.includes('rythme') || text.includes('budget') || text.includes('analyse')) {
+            answer = `Votre rythme est ${rhythm.label.toLowerCase()}. Vous avez dépensé ${formatMoney(rhythm.spent, ref)} sur un repère de ${formatMoney(rhythm.anchor, ref)}. Il reste ${formatMoney(rhythm.available, ref)} et ${plural(rhythm.daysLeft, 'jour')}.`;
+        } else if (text.includes('échéance') || text.includes('rappel') || text.includes('prochain')) {
+            const reminders = (acc.reminders || [])
+                .filter((item) => item.etat !== 'confirme' && item.etat !== 'annule')
+                .sort((a, b) => (a.dueDay || 0) - (b.dueDay || 0))
+                .slice(0, 3);
+            if (!reminders.length) {
+                answer = 'Vous n’avez aucune échéance active pour le moment. Vous pouvez en ajouter une depuis le carnet.';
+            } else {
+                answer = 'Vos prochaines échéances sont : ' + reminders.map((item) => {
+                    const days = Math.max(0, (item.dueDay || acc.simDay) - acc.simDay);
+                    return `${item.title} dans ${plural(days, 'jour')}`;
+                }).join(', ') + '.';
+            }
+        } else if (text.includes('matelas') || text.includes('réserve')) {
+            answer = `Votre matelas protège actuellement ${formatMoney(acc.matelas?.balance || 0, ref)}. JC vous recommande de ne puiser dedans qu’après avoir confirmé qu’il s’agit d’un imprévu réel.`;
+        } else if (text.includes('bonjour') || text.includes('merci') || text.includes('nom')) {
+            answer = 'Je suis JC, l’assistante budgétaire Jécolia de HomeWise. Je peux analyser votre rythme, vos échéances et votre capacité d’achat.';
+        } else {
+            answer = `Je suis JC. Selon votre situation actuelle, votre solde disponible est ${formatMoney(rhythm.available, ref)} et votre rythme est ${rhythm.label.toLowerCase()}. Pour une réponse précise, demandez-moi si vous pouvez acheter, analyser votre rythme ou consulter vos échéances.`;
+        }
+        if (thinkingMessage) thinkingMessage.textContent = answer;
+    }
+
+    function toggleJcAssistant(forceOpen) {
+        const panel = document.getElementById('jc-assistant-panel');
+        const launcher = document.getElementById('jc-assistant-launcher');
+        if (!panel || !launcher) return;
+        if (!canUseJc(getActiveAccount())) {
+            showToast(JC_CONFIG.unavailableMessage, 'warning');
+            setBottomNavTab(JC_CONFIG.upgradeTab);
+            return;
+        }
+        const open = typeof forceOpen === 'boolean' ? forceOpen : panel.classList.contains('hidden');
+        panel.classList.toggle('hidden', !open);
+        launcher.setAttribute('aria-expanded', open ? 'true' : 'false');
+        launcher.classList.toggle('hidden', open);
+        if (open) {
+            void refreshJcProviders();
+            setTimeout(() => document.getElementById('jc-assistant-input')?.focus(), 80);
+        }
+    }
+
     function computeWeeklyAvailableExcludedMatelas(acc) {
         let sum = 0;
-        for (const ch of CHANNELS) {
-            sum += Number(acc.channelBalances[ch]) || 0;
-        }
+        for (const ch of CHANNELS) sum += Number(acc.channelBalances[ch]) || 0;
         return Math.max(0, sum);
     }
 
@@ -447,9 +1028,7 @@
         if (!acc.challenge || typeof acc.challenge !== 'object') {
             acc.challenge = { streakDays: 0, bestStreak: 0, validatedDays: [], shield7dUnlocked: false };
         }
-        if (!Array.isArray(acc.challenge.validatedDays)) {
-            acc.challenge.validatedDays = [];
-        }
+        if (!Array.isArray(acc.challenge.validatedDays)) acc.challenge.validatedDays = [];
         return acc.challenge;
     }
 
@@ -515,7 +1094,7 @@
     function renderWeeklyRecap(acc, rhythm) {
         const ref = acc.settings.currency;
         const ch = ensureChallengeState(acc);
-        const activePeriod = acc.periods.find(p => p.id === acc.activePeriodId);
+        const activePeriod = acc.periods.find((p) => p.id === acc.activePeriodId);
         const variance = rhythm.anchor - rhythm.spent;
         const isOver = variance < -0.009;
 
@@ -559,6 +1138,17 @@
             if ((r.etat === 'planifie' || r.etat === 'reporte') && acc.simDay >= r.dueDay) {
                 r.etat = 'declenche';
                 triggered++;
+                if ('Notification' in window && window.Notification.permission === 'granted') {
+                    try {
+                        new window.Notification('Rappel HomeWise', {
+                            body: r.title || 'Une échéance est arrivée à sa date prévue.',
+                            tag: `homewise-reminder-${r.id}`,
+                            icon: './assets/icons/icon-192.svg'
+                        });
+                    } catch (error) {
+                        console.warn('[HomeWise] Notification de rappel impossible :', error);
+                    }
+                }
             }
         }
         return triggered;
@@ -566,11 +1156,11 @@
 
     function computeAlerts(acc) {
         const alerts = [];
-        const triggered = acc.reminders.filter(r => r.etat === 'declenche');
+        const triggered = acc.reminders.filter((r) => r.etat === 'declenche');
         if (triggered.length > 0) {
             alerts.push({
                 title: `Échéance à traiter (${triggered.length})`,
-                message: triggered.map(r => `« ${r.title} » (Jour ${r.dueDay})`).join(' • ')
+                message: triggered.map((r) => `« ${r.title} » (Jour ${r.dueDay})`).join(' • ')
             });
         }
         if (acc.matelas.needsReconstitutionAlert || Number(acc.matelas.balance) < Number(acc.matelas.target)) {
@@ -583,36 +1173,50 @@
     }
 
     function setPortalPane(paneIndex) {
-        currentPortalPane = paneIndex === 1 ? 1 : 0;
+        const nextPortalPane = paneIndex === 1 ? 1 : 0;
         const loginTab = document.getElementById('portal-tab-login');
         const regTab = document.getElementById('portal-tab-register');
         const loginPanel = document.getElementById('portal-login-panel');
         const regPanel = document.getElementById('portal-register-panel');
-        if (currentPortalPane === 0) {
-            loginTab.classList.add('active');
-            regTab.classList.remove('active');
-            loginPanel.classList.remove('hidden');
-            regPanel.classList.add('hidden');
-        } else {
-            regTab.classList.add('active');
-            loginTab.classList.remove('active');
-            regPanel.classList.remove('hidden');
-            loginPanel.classList.add('hidden');
-        }
+        const activeElement = document.activeElement;
+
+        // Move keyboard focus out before hiding its current panel from assistive tech.
+        if (nextPortalPane !== 0 && loginPanel.contains(activeElement)) regTab.focus();
+        if (nextPortalPane !== 1 && regPanel.contains(activeElement)) loginTab.focus();
+
+        currentPortalPane = nextPortalPane;
+
+        loginTab.classList.toggle('active', currentPortalPane === 0);
+        regTab.classList.toggle('active', currentPortalPane === 1);
+        loginTab.setAttribute('aria-selected', String(currentPortalPane === 0));
+        regTab.setAttribute('aria-selected', String(currentPortalPane === 1));
+        loginPanel.setAttribute('aria-hidden', String(currentPortalPane !== 0));
+        regPanel.setAttribute('aria-hidden', String(currentPortalPane !== 1));
+        loginPanel.inert = currentPortalPane !== 0;
+        regPanel.inert = currentPortalPane !== 1;
+        loginPanel.classList.toggle('hidden', currentPortalPane !== 0);
+        regPanel.classList.toggle('hidden', currentPortalPane !== 1);
+
         clearRegisterFieldErrors();
         hidePortalFeedback();
     }
 
     function clearRegisterFieldErrors() {
-        ['err-reg-name', 'err-reg-contact', 'err-reg-password', 'err-reg-pin', 'err-reg-university'].forEach(id => {
+        ['err-reg-name', 'err-reg-contact', 'err-reg-password', 'err-reg-pin', 'err-reg-university', 'err-reg-matricule'].forEach((id) => {
             const el = document.getElementById(id);
-            if (el) { el.textContent = ''; el.classList.add('hidden'); }
+            if (el) {
+                el.textContent = '';
+                el.classList.add('hidden');
+            }
         });
     }
 
     function setRegisterFieldError(errId, message) {
         const el = document.getElementById(errId);
-        if (el) { el.textContent = message; el.classList.remove('hidden'); }
+        if (el) {
+            el.textContent = message;
+            el.classList.remove('hidden');
+        }
     }
 
     function isValidContact(value) {
@@ -621,17 +1225,16 @@
     }
 
     function normalizeContact(value) {
-        const t = String(value || '').trim();
-        return /^\+?[\d\s\-().]{6,20}$/.test(t) ? t.replace(/[^\d+]/g, '') : t.toLowerCase();
+        return Storage.normalizeContact(value);
     }
 
     function showPortalFeedback(message, type = 'info') {
         const el = document.getElementById('portal-feedback');
         if (!el) return;
         el.textContent = message;
-        el.style.backgroundColor = type === 'error' ? '#FEF2F2' : '#EEF3F9';
-        el.style.color = type === 'error' ? '#991B1B' : '#1B365D';
-        el.style.borderColor = type === 'error' ? '#FCA5A5' : '#BFDBFE';
+        el.style.backgroundColor = type === 'error' ? '#FEF2F2' : type === 'warning' ? '#FFFBEB' : '#EEF3F9';
+        el.style.color = type === 'error' ? '#991B1B' : type === 'warning' ? '#92400E' : '#1B365D';
+        el.style.borderColor = type === 'error' ? '#FCA5A5' : type === 'warning' ? '#FCD34D' : '#BFDBFE';
         el.classList.remove('hidden');
     }
 
@@ -644,79 +1247,43 @@
         root.activeAccountId = acc.studentId;
         root.isAuthenticated = true;
         root.isLocked = false;
+        if (getAuthToken() && navigator.onLine !== false) root.isOnline = true;
         saveRootState();
+
         document.getElementById('auth-portal').classList.add('hidden');
         document.getElementById('official-workspace').classList.remove('hidden');
         document.getElementById('official-bottom-nav').classList.remove('hidden');
+        document.getElementById('jc-assistant-launcher')?.classList.remove('hidden');
+
         setBottomNavTab('accueil');
         render();
         if (welcomeMessage) showToast(welcomeMessage);
+        if (getAuthToken() && root.isOnline) {
+            setTimeout(() => { runIdempotentSync(); }, 300);
+        }
     }
 
     function logoutToPortal() {
         root.isAuthenticated = false;
         root.isLocked = false;
+        verifiedPrimeAccountId = null;
+        setAuthToken(null);
         saveRootState();
+
         document.getElementById('toast-banner').classList.add('hidden');
         document.getElementById('official-workspace').classList.add('hidden');
         document.getElementById('official-bottom-nav').classList.add('hidden');
+        document.getElementById('jc-assistant-launcher')?.classList.add('hidden');
+        document.getElementById('jc-assistant-panel')?.classList.add('hidden');
         document.getElementById('auth-portal').classList.remove('hidden');
-        renderPortalQuickAccounts();
         setPortalPane(0);
-    }
-
-    function renderPortalQuickAccounts() {
-        const box = document.getElementById('portal-quick-accounts');
-        if (!box) return;
-        box.innerHTML = '';
-        for (const a of Object.values(root.accounts)) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'demo-account-btn touch-min';
-            btn.innerHTML = `
-                <span style="min-width:0;">
-                    <strong style="font-size:12.5px; font-weight:700; display:block;">${escapeHtml(a.name)} • ${escapeHtml(a.matricule)}</strong>
-                    <span style="font-size:11px; color:var(--text-muted); display:block;">${escapeHtml(a.university)}</span>
-                </span>
-                <span class="pin-chip tabular-nums">PIN ${escapeHtml(a.pinHint || '••••')}</span>
-            `;
-            btn.addEventListener('click', () => enterOfficialWorkspace(a, `Connecté à ${a.name}.`));
-            box.appendChild(btn);
-        }
-    }
-
-    function renderMandatoryUpdateModal() {
-        const sys = AdsUpdate.ensureAdQueueState(root);
-        const modal = document.getElementById('mandatory-update-modal');
-        if (!modal) return;
-
-        // Afficher les statistiques du moteur de publicités accumulées dans l'onglet Compte
-        const verEl = document.getElementById('app-installed-version-label');
-        const queueEl = document.getElementById('ads-queued-count-label');
-        const delivEl = document.getElementById('ads-delivered-total-label');
-        if (verEl) verEl.textContent = `v${sys.installedVersion}`;
-        if (queueEl) queueEl.textContent = `${sys.queuedAds.length} / ${AdsUpdate.MAX_ADS_CAP} en réserve`;
-        if (delivEl) delivEl.textContent = `${sys.totalAdsDelivered} diffusée(s) lors des mises à jour`;
-
-        if (!sys.updateMandatory) {
-            modal.classList.add('hidden');
-            return;
-        }
-
-        modal.classList.remove('hidden');
-        const verTargetEl = document.getElementById('update-target-version');
-        const notesEl = document.getElementById('update-release-notes');
-        const countBadgeEl = document.getElementById('update-queued-ads-badge');
-
-        if (verTargetEl) verTargetEl.textContent = `Mise à jour obligatoire v${sys.requiredVersion}`;
-        if (notesEl) notesEl.textContent = sys.releaseNotes;
-        if (countBadgeEl) {
-            countBadgeEl.textContent = `${sys.queuedAds.length} annonce(s) accumulée(s) prête(s)`;
-        }
     }
 
     function render() {
         const acc = getActiveAccount();
+        if (window.HomeWisePrimeMerit) window.HomeWisePrimeMerit.renderPrimeMeritUI(acc);
+        configureJcInterface(acc);
+
         const ref = acc.settings.currency;
         const rate = Math.max(100, Number(acc.settings.rate) || 2800);
         const otherCurrency = ref === 'USD' ? 'CDF' : 'USD';
@@ -727,7 +1294,6 @@
             document.getElementById('auth-portal').classList.remove('hidden');
             document.getElementById('official-workspace').classList.add('hidden');
             document.getElementById('official-bottom-nav').classList.add('hidden');
-            renderPortalQuickAccounts();
             setPortalPane(currentPortalPane);
             setViewportMode(root.viewportMode || 'compact');
             return;
@@ -739,6 +1305,8 @@
         document.getElementById('pin-lock-screen').classList.toggle('hidden', !root.isLocked);
 
         document.getElementById('lock-account-subtitle').textContent = `${acc.name} (${acc.matricule}) • PIN local requis`;
+        const unlockUsername = document.getElementById('unlock-username');
+        if (unlockUsername) unlockUsername.value = acc.contact || acc.studentId || acc.name;
         document.getElementById('header-account-name').textContent = acc.name;
         document.getElementById('header-account-meta').textContent = `${acc.university} • ${acc.academicYear}`;
         document.getElementById('header-verify-badge').textContent = formatStatusLabel(acc.verificationStatus);
@@ -755,15 +1323,23 @@
 
         const switcher = document.getElementById('account-switcher');
         switcher.innerHTML = '';
-        for (const a of Object.values(root.accounts)) {
-            const opt = document.createElement('option');
-            opt.value = a.studentId;
-            opt.textContent = `${a.name} (${a.matricule}) — ${formatStatusLabel(a.verificationStatus)}`;
-            if (a.studentId === acc.studentId) opt.selected = true;
-            switcher.appendChild(opt);
-        }
+        const onlyAccountOption = document.createElement('option');
+        onlyAccountOption.value = acc.studentId;
+        onlyAccountOption.textContent = `${acc.name} (${acc.matricule}) — ${formatStatusLabel(acc.verificationStatus)}`;
+        onlyAccountOption.selected = true;
+        switcher.appendChild(onlyAccountOption);
+        switcher.disabled = true;
 
         document.getElementById('drawer-verify-status').textContent = formatStatusLabel(acc.verificationStatus);
+        document.getElementById('pro-status-badge').textContent = acc.isPro
+            ? (verifiedPrimeAccountId === acc.studentId ? 'Prime vérifié' : 'Vérification requise')
+            : 'Gratuit';
+        document.getElementById('pro-request-status').textContent = acc.proRequestStatus === 'pending'
+            ? 'Demande de paiement en attente de vérification.'
+            : acc.proRequestStatus === 'rejected'
+                ? 'Dernière demande refusée. Vérifie la référence avant de la soumettre à nouveau.'
+                : '';
+
         document.getElementById('acc-name').value = acc.name;
         document.getElementById('acc-contact').value = acc.contact;
         document.getElementById('acc-university').value = acc.university;
@@ -775,7 +1351,7 @@
         document.getElementById('setting-rate').value = rate;
         document.getElementById('setting-threshold').value = Math.round((Number(acc.settings.rhythmThreshold) || 0.8) * 100);
         document.getElementById('setting-week-days').value = Number(acc.settings.weekDaysRemaining) || 6;
-
+        document.getElementById('collection-currency').value = ref;
         document.getElementById('entry-currency').value = ref;
         document.getElementById('upcoming-currency').value = ref;
         document.getElementById('matelas-currency').value = ref;
@@ -798,7 +1374,8 @@
         Charts.renderChannelsAndCategories(acc, CHANNELS, convertAmount, formatMoney);
 
         document.getElementById('weekly-available-display').textContent = formatMoney(rhythm.available, ref);
-        document.getElementById('weekly-secondary-display').textContent = `Équivalent : ${formatMoney(convertAmount(rhythm.available, ref, otherCurrency, rate), otherCurrency)} (taux : ${rate} FC / 1 $)`;
+        document.getElementById('weekly-secondary-display').textContent =
+            `Équivalent : ${formatMoney(convertAmount(rhythm.available, ref, otherCurrency, rate), otherCurrency)} (taux : ${rate} FC / 1 $)`;
 
         const dot = document.getElementById('rhythm-dot');
         const bar = document.getElementById('rhythm-bar');
@@ -808,7 +1385,8 @@
         document.getElementById('rhythm-label').textContent = rhythm.label;
         document.getElementById('rhythm-detail').textContent = rhythm.detail;
         document.getElementById('pace-summary').textContent = `Dépenses période : ${formatMoney(rhythm.spent, ref)}`;
-        document.getElementById('days-left-summary').textContent = `${rhythm.daysLeft} jour${rhythm.daysLeft > 1 ? 's' : ''} restant${rhythm.daysLeft > 1 ? 's' : ''}`;
+        document.getElementById('days-left-summary').textContent =
+            `${rhythm.daysLeft} jour${rhythm.daysLeft > 1 ? 's' : ''} restant${rhythm.daysLeft > 1 ? 's' : ''}`;
         bar.style.width = `${rhythm.barPercent}%`;
 
         document.getElementById('matelas-balance').textContent = formatMoney(acc.matelas.balance, ref);
@@ -829,14 +1407,14 @@
                 const isDraw = h.kind === 'draw';
                 li.className = 'list-row';
                 li.style.padding = '8px 10px';
-                li.innerHTML = `<span style="font-size:12px;"><strong style="color:var(--text-muted);">[J${h.day}]</strong> ${escapeHtml(h.reason || h.channel)}</span><span style="color:${isDraw ? '#991B1B' : '#0F766E'}; font-weight:700; font-size:12px;">${isDraw ? '−' : '+'}${formatMoney(h.amount, h.currency)}</span>`;
+                li.innerHTML = `<span style="font-size:12px;"><strong style="color:var(--text-muted);">[J${escapeHtml(h.day)}]</strong> ${escapeHtml(h.reason || h.channel)}</span><span style="color:${isDraw ? '#991B1B' : '#0F766E'}; font-weight:700; font-size:12px;">${isDraw ? '−' : '+'}${formatMoney(h.amount, h.currency)}</span>`;
                 mhList.appendChild(li);
             }
         }
 
         const alerts = computeAlerts(acc);
         document.getElementById('home-alerts-count').textContent = alerts.length;
-        const openRemindersCount = acc.reminders.filter(r => r.etat !== 'confirme' && r.etat !== 'annule').length;
+        const openRemindersCount = acc.reminders.filter((r) => r.etat !== 'confirme' && r.etat !== 'annule').length;
         const navBadge = document.getElementById('nav-reminders-badge');
         navBadge.textContent = openRemindersCount;
         navBadge.classList.toggle('hidden', openRemindersCount === 0);
@@ -845,7 +1423,9 @@
         renderReminders(acc);
         renderAlerts(alerts);
         renderHistory(acc);
-                if (SelfHeal) {
+        renderCollections(acc);
+
+        if (SelfHeal) {
             const rep = SelfHeal.getLastHealthReport();
             const statusEl = document.getElementById('system-health-badge');
             const detailEl = document.getElementById('system-health-detail');
@@ -856,27 +1436,34 @@
                     : `Dernier contrôle automatique (${rep.checkedAt || 'actif'}) : intégrité des soldes, périodes et réserves vérifiée.`;
             }
         }
-
-        renderMandatoryUpdateModal();
     }
+
+    // ===== FIN DE LA PARTIE 2 : la partie 3 se colle juste en dessous =====
+    // ===== PARTIE 3 : listes, reçus, suppression, export =====
 
     function renderReminders(acc) {
         const container = document.getElementById('reminders-list');
+        if (!container) return;
         container.innerHTML = '';
+
         if (!acc.reminders.length) {
             container.innerHTML = '<p class="card-caption" style="font-style:italic;">Aucun rappel d’échéance enregistré.</p>';
             return;
         }
+
         for (const r of acc.reminders.slice().reverse()) {
+            const id = escapeHtml(r.id);
             const card = document.createElement('div');
             card.className = 'soft-panel';
             const estText = r.estimatedAmount > 0 ? ` • Estimé : ${formatMoney(r.estimatedAmount, r.currency)}` : '';
-            card.innerHTML = `<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;"><div><strong style="font-size:12.5px;">${escapeHtml(r.title)}</strong><p class="card-caption tabular-nums" style="margin:2px 0 0;">Échéance : Jour ${r.dueDay}${estText}</p></div><span class="status-pill tabular-nums" style="background:var(--surface); border:1px solid var(--border); color:var(--text-main);">${escapeHtml(r.etat)}</span></div>`;
+
+            card.innerHTML = `<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;"><div><strong style="font-size:12.5px;">${escapeHtml(r.title)}</strong><p class="card-caption tabular-nums" style="margin:2px 0 0;">Échéance : Jour ${escapeHtml(r.dueDay)}${estText}</p></div><span class="status-pill tabular-nums" style="background:var(--surface); border:1px solid var(--border); color:var(--text-main);">${escapeHtml(r.etat)}</span></div>`;
+
             if (r.etat === 'planifie' || r.etat === 'declenche' || r.etat === 'reporte') {
-                const defaultAmt = r.estimatedAmount > 0 ? r.estimatedAmount : 10;
+                const defaultAmt = r.estimatedAmount > 0 ? Number(r.estimatedAmount) : 10;
                 const row = document.createElement('div');
                 row.style.cssText = 'padding-top:8px; border-top:1px solid var(--border); display:flex; flex-wrap:wrap; align-items:center; gap:6px;';
-                row.innerHTML = `<input type="number" min="0.01" step="0.01" value="${defaultAmt}" data-confirm-amt="${r.id}" class="field-input tabular-nums" style="width:76px; padding:6px 8px;" /><select data-confirm-ch="${r.id}" class="field-input" style="width:auto; padding:6px 8px;">${CHANNELS.map(c => `<option value="${c}">${c}</option>`).join('')}</select><button type="button" data-action="confirm-reminder" data-id="${r.id}" class="btn btn-primary btn-sm">Confirmer</button><button type="button" data-action="postpone-reminder" data-id="${r.id}" class="btn btn-secondary btn-sm">Reporter (+2j)</button><button type="button" data-action="cancel-reminder" data-id="${r.id}" class="btn btn-danger-outline btn-sm">Annuler</button>`;
+                row.innerHTML = `<input type="number" min="0.01" step="0.01" value="${defaultAmt}" data-confirm-amt="${id}" class="field-input tabular-nums" style="width:76px; padding:6px 8px;" /><select data-confirm-ch="${id}" class="field-input" style="width:auto; padding:6px 8px;">${CHANNELS.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}</select><button type="button" data-action="confirm-reminder" data-id="${id}" class="btn btn-primary btn-sm">Confirmer</button><button type="button" data-action="postpone-reminder" data-id="${id}" class="btn btn-secondary btn-sm">Reporter (+2j)</button><button type="button" data-action="cancel-reminder" data-id="${id}" class="btn btn-danger-outline btn-sm">Annuler</button>`;
                 card.appendChild(row);
             }
             container.appendChild(card);
@@ -885,11 +1472,14 @@
 
     function renderAlerts(alerts) {
         const container = document.getElementById('alerts-list');
+        if (!container) return;
         container.innerHTML = '';
+
         if (!alerts.length) {
             container.innerHTML = '<div class="soft-panel" style="background:var(--mint-card); border-color:rgba(15,118,110,0.2); color:var(--accent); font-weight:600; font-size:12px;">Aucune alerte active. Rythme et réserve sous contrôle.</div>';
             return;
         }
+
         for (const al of alerts) {
             const box = document.createElement('div');
             box.className = 'soft-panel';
@@ -904,9 +1494,10 @@
         const typeFilter = document.getElementById('history-type-filter').value;
         const searchQuery = (document.getElementById('history-search-input')?.value || '').trim().toLowerCase();
         const list = document.getElementById('history-list');
+        if (!list) return;
         list.innerHTML = '';
 
-        const filtered = acc.entries.filter(e => {
+        const filtered = acc.entries.filter((e) => {
             if (e.periodId !== acc.activePeriodId) return false;
             if (typeFilter !== 'all' && e.type !== typeFilter) return false;
             if (searchQuery) {
@@ -931,36 +1522,172 @@
                     ? `<span style="color:#991B1B; font-weight:700; font-size:12px;">−${formatMoney(e.amount, e.currency)}</span>`
                     : `<span style="color:var(--text-muted); font-size:11.5px; font-weight:600;">${escapeHtml(e.contextState || 'normal')}</span>`;
 
-            row.innerHTML = `
-                <div style="min-width:0; flex:1;">
-                    <strong style="font-size:12px; display:block;">${escapeHtml(e.motif || 'Sans titre')}</strong>
-                    <span class="card-caption" style="margin:0;">Jour ${e.day}${e.category ? ' • ' + escapeHtml(e.category) : ''}${e.channel ? ' • ' + escapeHtml(e.channel) : ''}</span>
-                </div>
-                <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
-                    ${rightHtml}
-                    <button type="button" data-delete-entry="${e.id}" class="btn btn-danger-outline btn-sm" style="padding:3px 7px; min-height:28px;" title="Supprimer et recalculer le solde">✕</button>
-                </div>
-            `;
+            row.innerHTML = `<div style="min-width:0; flex:1;"><strong style="font-size:12px; display:block;">${escapeHtml(e.motif || 'Sans titre')}</strong><span class="card-caption" style="margin:0;">Jour ${escapeHtml(e.day)}${e.category ? ' • ' + escapeHtml(e.category) : ''}${e.channel ? ' • ' + escapeHtml(e.channel) : ''}</span></div><div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">${rightHtml}<button type="button" data-delete-entry="${escapeHtml(e.id)}" class="btn btn-danger-outline btn-sm" style="padding:3px 7px; min-height:28px;" title="Supprimer et recalculer le solde">✕</button></div>`;
             list.appendChild(row);
         }
+    }
+
+    function renderCollections(acc) {
+        const container = document.getElementById('collections-list');
+        if (!container) return;
+        container.replaceChildren();
+
+        const collections = Array.isArray(acc.collections) ? acc.collections : [];
+        if (!collections.length) {
+            container.innerHTML = '<p class="card-caption" style="font-style:italic;">Aucune collecte enregistrée.</p>';
+            return;
+        }
+
+        for (const collection of collections.slice().reverse()) {
+            const payers = Array.isArray(collection.payers) ? collection.payers : [];
+            const card = document.createElement('section');
+            card.className = 'soft-panel';
+
+            const paidCount = payers.filter((payer) => payer.paidAt).length;
+            const heading = document.createElement('div');
+            heading.innerHTML = `<strong>${escapeHtml(collection.name)}</strong><p class="card-caption">${formatMoney(collection.amount, collection.currency)} par personne · ${paidCount}/${payers.length} payé(s)</p>`;
+            card.appendChild(heading);
+
+            for (const payer of payers) {
+                const row = document.createElement('div');
+                row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px;';
+
+                const details = document.createElement('span');
+                details.textContent = `${payer.name} · ${payer.paidAt ? 'Payé' : 'En attente'}`;
+
+                const action = document.createElement('button');
+                action.type = 'button';
+                action.className = payer.paidAt ? 'btn btn-soft btn-sm' : 'btn btn-primary btn-sm';
+                action.dataset.action = payer.paidAt ? 'resend-collection-receipt' : 'confirm-collection-payment';
+                action.dataset.collectionId = collection.id;
+                action.dataset.payerId = payer.id;
+                action.textContent = payer.paidAt ? 'Reçu' : 'Valider & envoyer reçu PDF';
+
+                row.append(details, action);
+                card.appendChild(row);
+            }
+            container.appendChild(card);
+        }
+    }
+
+    function normalizeWhatsappPhone(value) {
+        let digits = String(value || '').replace(/\D/g, '');
+        if (digits.startsWith('0')) digits = `243${digits.slice(1)}`;
+        return digits.length >= 8 && digits.length <= 15 ? digits : '';
+    }
+
+    function createCollectionReceipt(collection, payer) {
+        const receipt = document.getElementById('collection-receipt');
+        receipt.replaceChildren();
+        receipt.classList.remove('hidden');
+
+        const receiptNumber = `${String(collection.id).slice(0, 8).toUpperCase()}-${String(payer.id).slice(0, 6).toUpperCase()}`;
+        const message = `Bonjour ${payer.name}, voici le reçu PDF pour ${collection.name}.`;
+        const phone = normalizeWhatsappPhone(payer.phone);
+        const whatsappUrl = phone
+            ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}`
+            : `https://wa.me/?text=${encodeURIComponent(message)}`;
+
+        const heading = document.createElement('h2');
+        heading.className = 'card-title';
+        heading.textContent = 'Reçu de cotisation';
+
+        const details = document.createElement('div');
+        details.className = 'form-stack';
+        details.innerHTML = `<p>Référence : ${escapeHtml(receiptNumber)}</p><p><strong>Collecte :</strong> ${escapeHtml(collection.name)}</p><p><strong>Payeur :</strong> ${escapeHtml(payer.name)}</p><p><strong>Montant reçu :</strong> ${formatMoney(collection.amount, collection.currency)}</p><p><strong>Date :</strong> ${escapeHtml(new Date(payer.paidAt).toLocaleString('fr-FR'))}</p><p>Enregistré par ${escapeHtml(getActiveAccount().name)}.</p>`;
+
+        const actions = document.createElement('div');
+        actions.className = 'receipt-actions';
+
+        const printButton = document.createElement('button');
+        printButton.type = 'button';
+        printButton.className = 'btn btn-primary btn-sm';
+        printButton.textContent = 'Imprimer / Enregistrer PDF';
+        printButton.addEventListener('click', () => {
+            document.body.classList.add('receipt-printing');
+            window.print();
+            document.body.classList.remove('receipt-printing');
+        });
+
+        const whatsappLink = document.createElement('a');
+        whatsappLink.className = 'btn btn-soft btn-sm';
+        whatsappLink.href = whatsappUrl;
+        whatsappLink.target = '_blank';
+        whatsappLink.rel = 'noopener noreferrer';
+        whatsappLink.textContent = 'Ouvrir WhatsApp';
+
+        const instruction = document.createElement('p');
+        instruction.className = 'card-caption';
+        instruction.textContent = 'Enregistre le PDF, puis joins-le dans la conversation WhatsApp.';
+
+        actions.append(printButton, whatsappLink, instruction);
+        receipt.append(heading, details, actions);
+        receipt.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function createParentSnapshot(acc) {
+        const rhythm = computeRhythm(acc);
+        return {
+            student: acc.name,
+            university: acc.university,
+            academicYear: acc.academicYear,
+            currency: acc.settings.currency,
+            generatedAt: new Date().toISOString(),
+            weeklyAvailable: rhythm.available,
+            spent: rhythm.spent,
+            daysLeft: rhythm.daysLeft,
+            rhythmStatus: rhythm.label,
+            recentEntries: acc.entries.slice(-8).reverse().map((entry) => ({
+                date: entry.date || entry.createdAt || '',
+                label: entry.motif || entry.category || entry.type || 'Mouvement',
+                amount: Number(entry.amount) || 0,
+                currency: entry.currency || acc.settings.currenc
+            }))
+        };
+    }
+
+    function printStatement() {
+        window.print();
+    }
+
+    function shareStatementViaWhatsApp() {
+        const url = 'https://wa.me/?text=' + encodeURIComponent('Bonjour, je vous partage mon relevé HomeWise. Je joins le PDF après son enregistrement.');
+        window.open(url, '_blank', 'noopener');
+        printStatement();
     }
 
     function deleteEntryAndRecalculate(entryId) {
         const acc = getActiveAccount();
         const ref = acc.settings.currency;
         const rate = acc.settings.rate;
-        const idx = acc.entries.findIndex(item => item.id === entryId);
+        const idx = acc.entries.findIndex((item) => item.id === entryId);
         if (idx === -1) return;
 
         const entry = acc.entries[idx];
-        if (entry.channel && entry.amount > 0) {
+        if (entry.channel && Number(entry.amount) > 0) {
             const amtInRef = convertAmount(entry.amount, entry.currency || ref, ref, entry.rateApplied || rate);
-            if (entry.type === 'entree') {
-                acc.channelBalances[entry.channel] = Math.max(0, (Number(acc.channelBalances[entry.channel]) || 0) - amtInRef);
+            const currentBalance = Number(acc.channelBalances[entry.channel]) || 0;
+
+            if (entry.type === 'imprevu' && entry.category === 'matelas unforeseen') {
+                // Retrait de réserve : l'argent retourne dans le matelas.
+                if (currentBalance + 1e-6 < amtInRef) {
+                    showToast('Suppression impossible : cette somme a déjà été utilisée sur ce canal.', 'warning');
+                    return;
+                }
+                acc.channelBalances[entry.channel] = currentBalance - amtInRef;
+                acc.matelas.balance += amtInRef;
+            } else if (entry.type === 'entree') {
+                // Ne pas supprimer une entrée dont une partie a déjà été dépensée.
+                if (currentBalance + 1e-6 < amtInRef) {
+                    showToast('Suppression impossible : une partie de cette entrée a déjà été utilisée. Corrige d’abord les dépenses liées.', 'warning');
+                    return;
+                }
+                acc.channelBalances[entry.channel] = currentBalance - amtInRef;
             } else if (entry.type === 'depense' || entry.type === 'imprevu') {
-                acc.channelBalances[entry.channel] = (Number(acc.channelBalances[entry.channel]) || 0) + amtInRef;
+                acc.channelBalances[entry.channel] = currentBalance + amtInRef;
             }
         }
+
         acc.entries.splice(idx, 1);
         enqueueSyncOperation(acc, 'entry_deleted', { entryId });
         saveRootState();
@@ -970,7 +1697,7 @@
 
     function setEntryTab(type) {
         currentEntryTab = type;
-        document.querySelectorAll('.entry-tab').forEach(btn => {
+        document.querySelectorAll('.entry-tab').forEach((btn) => {
             const active = btn.dataset.entryType === type;
             btn.style.backgroundColor = active ? '#1B365D' : 'var(--surface-soft)';
             btn.style.color = active ? '#FFFFFF' : 'var(--text-main)';
@@ -1030,6 +1757,8 @@
             dueDay: 5,
             etat: 'planifie'
         }];
+
+        enqueueSyncOperation(acc, 'scenario_loaded', {});
         saveRootState();
         render();
         showToast('Scénario semaine au home chargé.');
@@ -1047,86 +1776,405 @@
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    function bindEvents() {
-        document.getElementById('portal-btn-install').addEventListener('click', triggerPwaInstall);
-        document.getElementById('btn-install-pwa').addEventListener('click', triggerPwaInstall);
-        document.getElementById('portal-tab-login').addEventListener('click', () => setPortalPane(0));
-        document.getElementById('portal-tab-register').addEventListener('click', () => setPortalPane(1));
+    // Cellule CSV protégée contre les formules Excel et les séparateurs.
+    function csvCell(value) {
+        const text = String(value ?? '');
+        const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text;
+        return `"${safe.replace(/"/g, '""')}"`;
+    }
 
-        document.getElementById('btn-toggle-theme').addEventListener('click', () => {
+    // ===== FIN DE LA PARTIE 3 : la partie 4 se colle juste en dessous =====
+    // ===== PARTIE 4 : boutons, formulaires et démarrage =====
+
+    // Branche un bouton ou un formulaire ; si l'élément manque, l'application continue.
+    function on(id, eventName, handler) {
+        const el = document.getElementById(id);
+        if (!el) {
+            console.warn('[HomeWise] Élément introuvable :', id);
+            return null;
+        }
+        el.addEventListener(eventName, handler);
+        return el;
+    }
+
+    function bindEvents() {
+        document.querySelectorAll('input[type="password"]').forEach((input) => {
+            if (!input.id || input.closest('.password-input-wrap')) return;
+            const wrapper = document.createElement('div');
+            wrapper.className = 'password-input-wrap';
+            input.parentNode.insertBefore(wrapper, input);
+            wrapper.appendChild(input);
+
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'password-toggle';
+            toggle.dataset.passwordTarget = input.id;
+            toggle.setAttribute('aria-controls', input.id);
+            toggle.setAttribute('aria-pressed', 'false');
+            toggle.textContent = 'Afficher';
+            toggle.setAttribute('aria-label', `Afficher ${input.id.toLowerCase().includes('pin') ? 'le code PIN' : 'le mot de passe'}`);
+            wrapper.appendChild(toggle);
+        });
+
+        document.addEventListener('click', (event) => {
+            const toggle = event.target.closest('button[data-password-target]');
+            if (!toggle) return;
+            const input = document.getElementById(toggle.dataset.passwordTarget);
+            if (!input) return;
+            const reveal = input.type === 'password';
+            input.type = reveal ? 'text' : 'password';
+            toggle.textContent = reveal ? 'Masquer' : 'Afficher';
+            toggle.setAttribute('aria-pressed', String(reveal));
+            toggle.setAttribute('aria-label', `${reveal ? 'Masquer' : 'Afficher'} ${input.id.toLowerCase().includes('pin') ? 'le code PIN' : 'le mot de passe'}`);
+        });
+
+        on('portal-btn-install', 'click', triggerPwaInstall);
+        on('btn-install-pwa', 'click', triggerPwaInstall);
+        on('btn-enable-notifications', 'click', enableBudgetNotifications);
+
+        on('jc-assistant-launcher', 'click', () => toggleJcAssistant(true));
+        on('jc-assistant-close', 'click', () => toggleJcAssistant(false));
+        on('jc-external-consent', 'change', (event) => {
+            const shareBudget = document.getElementById('jc-share-budget');
+            if (!shareBudget) return;
+            shareBudget.disabled = !event.target.checked;
+            if (!event.target.checked) shareBudget.checked = false;
+        });
+        on('jc-assistant-form', 'submit', (event) => {
+            event.preventDefault();
+            const input = document.getElementById('jc-assistant-input');
+            const question = input?.value.trim();
+            if (!question) return;
+            addJcMessage(question, 'user');
+            input.value = '';
+            routeJcQuestion(question);
+        });
+        document.querySelectorAll('.jc-quick').forEach((button) => {
+            button.addEventListener('click', () => {
+                const question = button.dataset.jcQuestion || button.textContent.trim();
+                addJcMessage(question, 'user');
+                routeJcQuestion(question);
+            });
+        });
+
+        on('btn-forgot-password', 'click', async () => {
+            const contact = (document.getElementById('login-identifier').value || '').trim();
+            if (!contact) {
+                showPortalFeedback('Saisissez votre e-mail, téléphone ou matricule avant la demande.', 'error');
+                return;
+            }
+            try {
+                const result = await postApi('/api/v1/password-reset/request', { contact });
+                if (!result.ok) {
+                    showPortalFeedback(result.status === 404
+                        ? 'Le service de récupération n’est pas déployé sur ce site.'
+                        : result.data.error || 'Demande impossible.', 'error');
+                    return;
+                }
+                showPortalFeedback('Si le compte existe et que les services sont disponibles, les instructions seront envoyées.', 'info');
+                if (result.data.resetToken) {
+                    passwordResetToken = result.data.resetToken;
+                    document.getElementById('reset-username').value = contact;
+                    document.getElementById('password-reset-panel').classList.remove('hidden');
+                }
+            } catch (_) {
+                showPortalFeedback('Le service de récupération est inaccessible. Réessayez plus tard.', 'error');
+            }
+        });
+
+        on('password-reset-panel', 'submit', async (event) => {
+            event.preventDefault();
+            if (!passwordResetToken) {
+                showPortalFeedback('Lien de réinitialisation invalide.', 'error');
+                return;
+            }
+            const password = document.getElementById('reset-password').value;
+            const pin = document.getElementById('reset-pin').value.trim();
+            if (password.length < 8) {
+                showPortalFeedback('8 caractères minimum pour le nouveau mot de passe.', 'error');
+                return;
+            }
+            if (pin && !/^\d{4}$/.test(pin)) {
+                showPortalFeedback('Le PIN doit contenir 4 chiffres.', 'error');
+                return;
+            }
+            try {
+                const result = await postApi('/api/v1/password-reset/confirm', { token: passwordResetToken, password, pin });
+                if (result.ok) {
+                    passwordResetToken = '';
+                    document.getElementById('password-reset-panel').classList.add('hidden');
+                    showPortalFeedback('Mot de passe réinitialisé. Vous pouvez vous connecter.', 'info');
+                } else {
+                    showPortalFeedback(result.data.error || 'Réinitialisation impossible.', 'error');
+                }
+            } catch (_) {
+                showPortalFeedback('Le service est inaccessible. Le mot de passe n’a pas été modifié.', 'error');
+            }
+        });
+
+        on('portal-tab-login', 'click', () => setPortalPane(0));
+        on('portal-tab-register', 'click', () => setPortalPane(1));
+
+        on('btn-toggle-theme', 'click', () => {
             applyTheme(root.theme === 'dark' ? 'light' : 'dark');
             saveRootState();
         });
+        on('btn-print-statement', 'click', printStatement);
+        on('btn-share-statement-whatsapp', 'click', shareStatementViaWhatsApp);
 
-        document.getElementById('btn-print-statement').addEventListener('click', () => window.print());
+        on('btn-generate-parent-link', 'click', async () => {
+            const status = document.getElementById('parent-share-status');
+            if (!getAuthToken()) {
+                status.textContent = 'Connecte-toi avec un compte cloud pour créer un lien partageable.';
+                showToast('Le partage Parent nécessite un compte cloud connecté.', 'warning');
+                return;
+            }
+            try {
+                const result = await postApi('/api/v1/parent-shares', { snapshot: createParentSnapshot(getActiveAccount()) }, true);
+                if (!result.ok) throw new Error(result.data.error || 'Impossible de créer le lien de suivi.');
+                const url = new URL('./parent.html', window.location.href);
+                url.searchParams.set('token', result.data.token);
+                const input = document.getElementById('parent-share-url');
+                input.value = url.toString();
+                input.classList.remove('hidden');
+                status.textContent = `Lien copiable ci-dessus. Il expire dans ${result.data.expiresInDays} jours ; sa génération invalide le précédent.`;
+                try {
+                    await navigator.clipboard.writeText(input.value);
+                    status.textContent = `Lien copié. Il expire dans ${result.data.expiresInDays} jours ; sa génération invalide le précédent.`;
+                } catch (_) {
+                    input.select();
+                    status.textContent += ' Sélectionne le lien pour le copier.';
+                }
+            } catch (error) {
+                status.textContent = error.message;
+                showToast(error.message, 'error');
+            }
+        });
 
-        ['login-pin', 'reg-pin', 'unlock-pin-input', 'acc-pin'].forEach(id => {
+        on('btn-revoke-parent-link', 'click', async () => {
+            const status = document.getElementById('parent-share-status');
+            if (!getAuthToken()) {
+                status.textContent = 'Connecte-toi avec un compte cloud pour révoquer un lien.';
+                showToast('Aucun compte cloud connecté.', 'warning');
+                return;
+            }
+            try {
+                const result = await postApi('/api/v1/parent-shares/revoke', {}, true);
+                if (!result.ok) throw new Error(result.data.error || 'Impossible de révoquer le lien.');
+                document.getElementById('parent-share-url').classList.add('hidden');
+                document.getElementById('parent-share-url').value = '';
+                status.textContent = 'Lien Parent révoqué.';
+            } catch (error) {
+                status.textContent = error.message;
+                showToast(error.message, 'error');
+            }
+        });
+
+        on('pro-request-form', 'submit', async (event) => {
+            event.preventDefault();
+            const transactionReference = document.getElementById('pro-transaction-reference').value.trim();
+            if (transactionReference.length < 4 || transactionReference.length > 120) {
+                showToast('Le code de transaction doit contenir entre 4 et 120 caractères.', 'error');
+                return;
+            }
+            try {
+                if (!getAuthToken()) {
+                    const fields = document.getElementById('pro-server-login-fields');
+                    const identifierInput = document.getElementById('pro-server-identifier');
+                    const password = document.getElementById('pro-server-password').value;
+                    const pin = document.getElementById('pro-server-pin').value.trim();
+                    fields.classList.remove('hidden');
+                    const account = getActiveAccount();
+                    if (!identifierInput.value.trim()) identifierInput.value = account.contact || account.matricule || '';
+                    const identifier = identifierInput.value.trim();
+                    if (!identifier || !password || !/^\d{4}$/.test(pin)) {
+                        showToast('Vérifie le contact ou matricule, le mot de passe et le PIN du compte serveur.', 'warning');
+                        return;
+                    }
+                    const loginResult = await postApi('/api/v1/login', {
+                        contact: identifier,
+                        password,
+                        pin
+                    });
+                    document.getElementById('pro-server-password').value = '';
+                    document.getElementById('pro-server-pin').value = '';
+                    if (!loginResult.ok) {
+                        if (loginResult.status === 401) {
+                            throw new Error('Connexion refusée. Vérifie le contact ou matricule, le mot de passe et le PIN enregistrés en ligne. Si besoin, déconnecte-toi puis utilise « Mot de passe oublié ».');
+                        }
+                        throw new Error(loginResult.data.error || 'Connexion au serveur impossible.');
+                    }
+                    const remoteUser = loginResult.data.user || {};
+                    const inputMatchesRemote = normalizeContact(identifier) === normalizeContact(remoteUser.contact || '') ||
+                        normalizeContact(identifier) === normalizeContact(remoteUser.matricule || '');
+                    const localMatchesRemote = normalizeContact(account.contact || '') === normalizeContact(remoteUser.contact || '') ||
+                        normalizeContact(account.matricule || '') === normalizeContact(remoteUser.matricule || '');
+                    if (!inputMatchesRemote || !localMatchesRemote) {
+                        throw new Error('Le compte authentifié ne correspond pas au compte actif.');
+                    }
+                    setAuthToken(loginResult.data.token);
+                    account.isPro = Boolean(remoteUser.isPro);
+                    verifiedPrimeAccountId = account.isPro ? account.studentId : null;
+                }
+                const result = await postApi('/api/v1/pro-requests', {
+                    provider: 'M-Pesa',
+                    transactionReference
+                }, true);
+                if (!result.ok) {
+                    if (result.status === 401) {
+                        setAuthToken(null);
+                        document.getElementById('pro-server-login-fields').classList.remove('hidden');
+                    }
+                    throw new Error(result.data.error || 'Impossible d’envoyer la demande Prime.');
+                }
+                getActiveAccount().proRequestStatus = 'pending';
+                saveRootState();
+                render();
+                document.getElementById('pro-transaction-reference').value = '';
+                document.getElementById('pro-server-login-fields').classList.add('hidden');
+                showToast('Demande envoyée. Le statut Prime sera activé après validation.');
+            } catch (error) {
+                showToast(error.message, 'error');
+            }
+        });
+
+        on('btn-refresh-pro', 'click', async () => {
+            if (!getAuthToken()) {
+                showToast('Connecte-toi au serveur HomeWise pour verifier le statut Prime.', 'warning');
+                return;
+            }
+            try {
+                const result = await getApi('/api/v1/account/status', true);
+                if (!result.ok) throw new Error(result.data.error || 'Impossible de charger le statut Prime.');
+                const acc = getActiveAccount();
+                acc.isPro = Boolean(result.data.isPro);
+                acc.proRequestStatus = result.data.requestStatus;
+                acc.primeMerit = result.data.merit || acc.primeMerit || null;
+                verifiedPrimeAccountId = acc.isPro ? acc.studentId : null;
+                saveRootState();
+                render();
+            } catch (error) {
+                showToast(error.message, 'error');
+            }
+        });
+
+        ['login-pin', 'reg-pin', 'unlock-pin-input', 'acc-pin'].forEach((id) => {
             const input = document.getElementById(id);
             if (input) input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, '').slice(0, 4); });
         });
 
-        document.getElementById('portal-btn-viewport').addEventListener('click', () => {
+        const toggleViewport = () => {
             setViewportMode(root.viewportMode === 'fullscreen' ? 'compact' : 'fullscreen');
             saveRootState();
-        });
+        };
+        on('portal-btn-viewport', 'click', toggleViewport);
+        on('btn-viewport-mode', 'click', toggleViewport);
 
-        document.getElementById('portal-login-form').addEventListener('submit', async (e) => {
+        on('portal-login-form', 'submit', async (e) => {
             e.preventDefault();
             hidePortalFeedback();
-            const identifierRaw = (document.getElementById('login-identifier').value || '').trim();
-            const identifier = identifierRaw.toLowerCase();
-            const contactNorm = normalizeContact(identifierRaw);
+            const identifierInput = (document.getElementById('login-identifier').value || '').trim();
+            const identifierRaw = identifierInput.includes('@') ? identifierInput.toLowerCase() : identifierInput.replace(/[\s().-]/g, '');
             const password = document.getElementById('login-password').value || '';
             const pin = (document.getElementById('login-pin').value || '').trim();
 
-            if (!identifier && !pin) {
-                showPortalFeedback('Saisissez votre identifiant ou votre code PIN à 4 chiffres.', 'error');
+            if (!identifierRaw || !password || !/^\d{4}$/.test(pin)) {
+                showPortalFeedback('Saisissez votre identifiant, votre mot de passe et votre PIN à 4 chiffres.', 'error');
                 return;
             }
-            const accountsList = Object.values(root.accounts || {});
-            let matched = null;
-            if (identifier) {
-                matched = accountsList.find(a =>
-                    String(a.contact || '').toLowerCase() === identifier ||
-                    (contactNorm && normalizeContact(a.contact || '') === contactNorm) ||
-                    String(a.matricule || '').toLowerCase() === identifier ||
-                    String(a.name || '').toLowerCase() === identifier
+
+            try {
+                const apiResult = await postApi('/api/v1/login', { contact: identifierRaw, password, pin });
+                if (apiResult.status === 401) {
+                    showPortalFeedback('Identifiant, mot de passe ou PIN incorrect.', 'error');
+                    return;
+                }
+                if (apiResult.status === 503) throw new Error('API_DATABASE_UNAVAILABLE');
+                if (!apiResult.ok) {
+                    showPortalFeedback(apiResult.data.error || 'Connexion impossible.', 'error');
+                    return;
+                }
+
+                const remoteUser = apiResult.data.user;
+                let matched = Object.values(root.accounts || {}).find((a) =>
+                    normalizeContact(a.contact || '') === normalizeContact(remoteUser.contact)
                 );
+                if (matched && remoteUser.academicStatus) matched.verificationStatus = remoteUser.academicStatus;
                 if (!matched) {
-                    showPortalFeedback('Aucun compte trouvé pour cet identifiant.', 'error');
-                    return;
+                    matched = createAccountData({
+                        studentId: remoteUser.id,
+                        name: remoteUser.name,
+                        contact: remoteUser.contact,
+                        university: remoteUser.university,
+                        matricule: remoteUser.matricule,
+                        verificationStatus: remoteUser.academicStatus || 'en_attente',
+                        isSynced: true,
+                        isPro: Boolean(remoteUser.isPro)
+                    });
+                    root.accounts[matched.studentId] = matched;
                 }
-                const pinOk = pin !== '' && await Storage.verifySecret(pin, matched.authSalt, matched.pinHash);
-                const passOk = password !== '' && await Storage.verifySecret(password, matched.authSalt, matched.passwordHash);
-                if (!pinOk && !passOk) {
-                    showPortalFeedback('Mot de passe ou code PIN incorrect.', 'error');
-                    return;
+                matched.isPro = Boolean(remoteUser.isPro);
+                setAuthToken(apiResult.data.token);
+                await hydrateAccountHashes(matched, pin, password);
+
+                const statusResult = await getApi('/api/v1/account/status', true);
+                if (statusResult.ok) {
+                    matched.isPro = Boolean(statusResult.data.isPro);
+                    matched.proRequestStatus = statusResult.data.requestStatus || null;
+                    matched.primeMerit = statusResult.data.merit || matched.primeMerit || null;
+                    verifiedPrimeAccountId = matched.isPro ? matched.studentId : null;
                 }
-            } else if (pin) {
-                for (const a of accountsList) {
-                    if (await Storage.verifySecret(pin, a.authSalt, a.pinHash)) {
-                        matched = a;
-                        break;
-                    }
+                const jcStatusResult = await getApi('/api/v1/jc/status', true);
+                if (jcStatusResult.ok) {
+                    matched.isPro = Boolean(jcStatusResult.data.allowed);
+                    verifiedPrimeAccountId = matched.isPro ? matched.studentId : null;
                 }
-                if (!matched) {
-                    showPortalFeedback('Code PIN inconnu.', 'error');
-                    return;
+                saveRootState();
+
+                // Les saisies non synchronisées ne sont jamais écrasées par la version du serveur.
+                const cloudResult = await getApi('/api/v1/sync', true);
+                if (cloudResult.ok && cloudResult.data.snapshot && !(matched.syncQueue || []).length) {
+                    await restoreCloudAccount(matched, cloudResult.data.snapshot, password, pin, cloudResult.data.updatedAt);
                 }
+                enterOfficialWorkspace(matched, `Bienvenue ${matched.name}.`);
+                return;
+            } catch (_) {
+                // Accès hors ligne uniquement pour un compte déjà créé sur cet appareil.
             }
-            enterOfficialWorkspace(matched, `Bienvenue ${matched.name}.`);
+
+            const candidates = Storage.findAccountsByIdentifier(root.accounts, identifierRaw);
+            if (!candidates.length) {
+                showPortalFeedback('Serveur indisponible : aucun compte hors ligne trouvé sur cet appareil.', 'error');
+                return;
+            }
+            const authenticated = [];
+            for (const account of candidates) {
+                const passOk = await Storage.verifySecret(password, account.authSalt, account.passwordHash);
+                const pinOk = await Storage.verifySecret(pin, account.authSalt, account.pinHash);
+                if (passOk && pinOk) authenticated.push(account);
+            }
+            if (!authenticated.length) {
+                showPortalFeedback('Identifiant, mot de passe ou PIN incorrect.', 'error');
+                return;
+            }
+            if (authenticated.length > 1) {
+                showPortalFeedback('Plusieurs comptes correspondent. Utilisez un e-mail, téléphone ou matricule unique.', 'error');
+                return;
+            }
+            enterOfficialWorkspace(authenticated[0], `Bienvenue ${authenticated[0].name}.`);
         });
 
-        document.getElementById('portal-register-form').addEventListener('submit', async (e) => {
+        on('portal-register-form', 'submit', async (e) => {
             e.preventDefault();
             clearRegisterFieldErrors();
             hidePortalFeedback();
 
             const rawName = (document.getElementById('reg-name').value || '').trim();
             const rawContact = (document.getElementById('reg-contact').value || '').trim();
-            const rawPassword = (document.getElementById('reg-password').value || '').trim();
+            const rawPassword = document.getElementById('reg-password').value || '';
             const rawPin = (document.getElementById('reg-pin').value || '').trim();
             const rawUniversity = (document.getElementById('reg-university').value || '').trim();
+            const rawMatricule = (document.getElementById('reg-matricule').value || '').trim();
             const rawLevel = (document.getElementById('reg-level').value || '').trim() || 'Promotion en cours';
             const currency = document.getElementById('reg-currency').value === 'CDF' ? 'CDF' : 'USD';
             const rate = Math.max(100, Number(document.getElementById('reg-rate').value) || 2800);
@@ -1134,48 +2182,90 @@
             let hasError = false;
             if (rawName.length < 2) { setRegisterFieldError('err-reg-name', 'Nom ou pseudo requis.'); hasError = true; }
             if (!isValidContact(rawContact)) { setRegisterFieldError('err-reg-contact', 'E-mail ou téléphone valide requis.'); hasError = true; }
-            if (rawPassword && rawPassword.length < 4) { setRegisterFieldError('err-reg-password', '4 caractères minimum.'); hasError = true; }
+            if (rawPassword.length < 8) { setRegisterFieldError('err-reg-password', '8 caractères minimum.'); hasError = true; }
             if (!/^\d{4}$/.test(rawPin)) { setRegisterFieldError('err-reg-pin', '4 chiffres requis.'); hasError = true; }
             if (rawUniversity.length < 2) { setRegisterFieldError('err-reg-university', 'Établissement requis.'); hasError = true; }
-            if (hasError) { showPortalFeedback('Complétez les champs obligatoires (*).', 'error'); return; }
+            if (rawMatricule.length < 3) { setRegisterFieldError('err-reg-matricule', 'Matricule officiel requis.'); hasError = true; }
+            if (Object.keys(root.accounts || {}).length) {
+                showPortalFeedback('Un seul compte HomeWise est autorisé sur cet appareil. Connecte-toi à ton compte existant.', 'error');
+                return;
+            }
+            if (hasError) {
+                showPortalFeedback('Complétez les champs obligatoires (*).', 'error');
+                return;
+            }
 
             const newUuid = Storage.generateUuid();
-            const finalMatricule = 'ETU-2026-' + Math.floor(15000 + Math.random() * 84999);
+            const finalMatricule = rawMatricule;
+            let remoteUser = null;
+
+            try {
+                const apiResult = await postApi('/api/v1/register', {
+                    name: rawName,
+                    contact: rawContact,
+                    password: rawPassword,
+                    pin: rawPin,
+                    university: rawUniversity,
+                    matricule: finalMatricule
+                });
+                if (apiResult.status === 409) {
+                    showPortalFeedback(apiResult.data.error || 'Un compte existe déjà pour ce contact ou ce matricule.', 'error');
+                    return;
+                }
+                if (apiResult.status === 404 || apiResult.status === 405 || apiResult.status === 503) {
+                    throw new Error('API_UNAVAILABLE');
+                }
+                if (!apiResult.ok) {
+                    showPortalFeedback(apiResult.data.error || 'Création du compte impossible.', 'error');
+                    return;
+                }
+                remoteUser = apiResult.data.user;
+                setAuthToken(apiResult.data.token);
+            } catch (_) {
+                showPortalFeedback('Inscription suspendue : le serveur doit vérifier que le contact et le matricule ne sont pas déjà utilisés.', 'error');
+                return;
+            }
+
             const authSalt = Storage.generateSalt();
             const newAccount = createAccountData({
-                studentId: newUuid,
+                studentId: remoteUser?.id || newUuid,
                 name: rawName,
                 contact: rawContact,
                 authSalt,
-                passwordHash: await Storage.hashSecret(rawPassword || rawPin, authSalt),
+                passwordHash: await Storage.hashSecret(rawPassword, authSalt),
                 pinHash: await Storage.hashSecret(rawPin, authSalt),
-                pinHint: rawPin,
                 university: rawUniversity,
                 level: rawLevel,
-                matricule: finalMatricule,
-                verificationStatus: 'en_attente',
+                matricule: remoteUser?.matricule || finalMatricule,
+                verificationStatus: remoteUser?.academicStatus || 'en_attente',
                 isSynced: false,
                 currency,
                 rate
             });
-            root.accounts[newUuid] = newAccount;
-            enqueueSyncOperation(newAccount, 'student_registration', { studentId: newUuid, matricule: finalMatricule });
+            newAccount.isPro = Boolean(remoteUser?.isPro);
+            if (newAccount.isPro) verifiedPrimeAccountId = newAccount.studentId;
+
+            root.accounts[newAccount.studentId] = newAccount;
+            enqueueSyncOperation(newAccount, 'student_registration', {
+                studentId: newAccount.studentId,
+                matricule: newAccount.matricule
+            });
             saveRootState();
             setPortalPane(0);
             enterOfficialWorkspace(newAccount, `Compte créé pour ${rawName}.`);
         });
 
-        document.getElementById('btn-validate-day').addEventListener('click', () => {
+        on('btn-validate-day', 'click', () => {
             validateCurrentDayChallenge(getActiveAccount());
             saveRootState();
             render();
         });
 
-        document.getElementById('btn-header-logout').addEventListener('click', logoutToPortal);
-        document.getElementById('btn-logout-portal').addEventListener('click', logoutToPortal);
-        document.getElementById('btn-close-toast').addEventListener('click', () => document.getElementById('toast-banner').classList.add('hidden'));
+        on('btn-header-logout', 'click', logoutToPortal);
+        on('btn-logout-portal', 'click', logoutToPortal);
+        on('btn-close-toast', 'click', () => document.getElementById('toast-banner').classList.add('hidden'));
 
-        document.getElementById('btn-lock-pin').addEventListener('click', () => {
+        on('btn-lock-pin', 'click', () => {
             root.isLocked = true;
             document.getElementById('unlock-pin-input').value = '';
             document.getElementById('unlock-pin-error').classList.add('hidden');
@@ -1183,10 +2273,11 @@
             render();
         });
 
-        document.getElementById('unlock-pin-form').addEventListener('submit', async (e) => {
+        on('unlock-pin-form', 'submit', async (e) => {
             e.preventDefault();
             const acc = getActiveAccount();
-            if (await Storage.verifySecret(document.getElementById('unlock-pin-input').value.trim(), acc.authSalt, acc.pinHash)) {
+            const pin = document.getElementById('unlock-pin-input').value.trim();
+            if (await Storage.verifySecret(pin, acc.authSalt, acc.pinHash)) {
                 root.isLocked = false;
                 saveRootState();
                 render();
@@ -1195,121 +2286,157 @@
             }
         });
 
-        document.getElementById('btn-lock-switch-account').addEventListener('click', () => {
-            root.isLocked = false;
-            saveRootState();
-            render();
-            setBottomNavTab('compte');
-        });
-        document.getElementById('btn-lock-logout').addEventListener('click', logoutToPortal);
-        document.getElementById('btn-viewport-mode').addEventListener('click', () => {
-            setViewportMode(root.viewportMode === 'fullscreen' ? 'compact' : 'fullscreen');
-            saveRootState();
+        // Changer de compte depuis l'écran verrouillé exige de se reconnecter.
+        on('btn-lock-switch-account', 'click', logoutToPortal);
+        on('btn-lock-logout', 'click', logoutToPortal);
+
+        document.querySelectorAll('.bottom-nav-btn').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                if (btn.dataset.navTab === 'jc') {
+                    toggleJcAssistant(true);
+                    return;
+                }
+                setBottomNavTab(btn.dataset.navTab);
+            });
         });
 
-        document.querySelectorAll('.bottom-nav-btn').forEach(btn => btn.addEventListener('click', () => setBottomNavTab(btn.dataset.navTab)));
-        document.getElementById('account-switcher').addEventListener('change', (e) => {
-            root.activeAccountId = e.target.value;
-            saveRootState();
+        // La politique autorise un seul compte; le sélecteur reste désactivé si un ancien stockage en contient plusieurs.
+        on('account-switcher', 'change', () => {
+            const ids = Object.keys(root.accounts || {});
+            if (ids.length > 1) showToast('Plusieurs anciens profils existent sur cet appareil. Connecte-toi avec le compte unique prévu.', 'warning');
             render();
         });
-        document.getElementById('btn-verify-student').addEventListener('click', () => {
+
+        on('collection-form', 'submit', (e) => {
+            e.preventDefault();
+            const name = document.getElementById('collection-name').value.trim();
+            const amount = Number(document.getElementById('collection-amount').value);
+            const currency = document.getElementById('collection-currency').value;
+            const payers = document.getElementById('collection-payers').value
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .map((line) => {
+                    const [rawName, ...phoneParts] = line.split('|');
+                    return { name: rawName.trim(), phone: phoneParts.join('|').trim() };
+                });
+
+            if (!name || !Number.isFinite(amount) || amount <= 0 || !payers.length ||
+                payers.some((payer) => !payer.name || !normalizeWhatsappPhone(payer.phone))) {
+                showToast('Vérifie le nom, le montant et chaque ligne au format Nom | téléphone valide.', 'error');
+                return;
+            }
+
             const acc = getActiveAccount();
-            acc.verificationStatus = 'verifie';
-            enqueueSyncOperation(acc, 'student_verified', { matricule: acc.matricule });
+            if (!Array.isArray(acc.collections)) acc.collections = [];
+            acc.collections.push({
+                id: Storage.generateUuid(),
+                name,
+                amount,
+                currency,
+                createdAt: new Date().toISOString(),
+                payers: payers.map((payer) => ({ ...payer, id: Storage.generateUuid(), paidAt: null }))
+            });
+            enqueueSyncOperation(acc, 'collection_created', {});
             saveRootState();
+            e.target.reset();
+            document.getElementById('collection-currency').value = acc.settings.currency;
             render();
+            showToast('Collecte créée.');
         });
-        document.getElementById('btn-renew-year').addEventListener('click', () => {
+
+        on('collections-list', 'click', (e) => {
+            const button = e.target.closest('button[data-action]');
+            if (!button) return;
             const acc = getActiveAccount();
-            acc.verificationStatus = 'a_renouveler';
+            const collection = (acc.collections || []).find((item) => item.id === button.dataset.collectionId);
+            const payer = collection && collection.payers.find((item) => item.id === button.dataset.payerId);
+            if (!collection || !payer) {
+                showToast('Collecte ou payeur introuvable.', 'error');
+                return;
+            }
+            if (button.dataset.action === 'confirm-collection-payment') {
+                payer.paidAt = new Date().toISOString();
+                enqueueSyncOperation(acc, 'collection_payment', { collectionId: collection.id });
+                saveRootState();
+                render();
+            }
+            createCollectionReceipt(collection, payer);
+        });
+
+        on('btn-verify-student', 'click', () => {
+            const acc = getActiveAccount();
+            if (acc.verificationStatus === 'verifie') {
+                showToast('Ce compte est déjà marqué comme vérifié.');
+                return;
+            }
+            // Le navigateur ne peut jamais attribuer lui-même le statut officiel.
+            postApi('/api/v1/student-verification/request', {}, true).then((result) => {
+                if (!result.ok) throw new Error('request_failed');
+                acc.verificationStatus = result.data.academicStatus || 'en_attente';
+                enqueueSyncOperation(acc, 'student_verification_requested', { matricule: acc.matricule, studentId: acc.studentId });
+                saveRootState();
+                render();
+                showToast('Demande académique transmise. Le statut reste en attente de validation officielle.');
+            }).catch(() => showToast('Connexion requise pour transmettre la demande de vérification.', 'warning'));
+        });
+
+        on('btn-renew-year', 'click', () => {
+            const acc = getActiveAccount();
+            acc.verificationStatus = 'en_attente';
             acc.simDay += 1;
             const nextId = 'per-' + Date.now();
             acc.periods.push({ id: nextId, label: `Nouvelle période (${acc.academicYear})`, type: 'cours' });
             acc.activePeriodId = nextId;
+            enqueueSyncOperation(acc, 'year_renewal', {});
             saveRootState();
             render();
         });
 
-        // Contrôles du système de publicités accumulées & mise à jour obligatoire
-        document.getElementById('btn-toggle-network').addEventListener('click', () => {
+        on('btn-toggle-network', 'click', () => {
             root.isOnline = !root.isOnline;
+            saveRootState();
+            render();
             if (root.isOnline) {
-                const res = AdsUpdate.accumulateSilentAdWhenOnline(root, 'online_toggle');
-                saveRootState();
-                render();
-                showToast(`En ligne : aucune pub affichée maintenant (1 annonce mise en réserve pour la prochaine mise à jour : ${res.count}/${AdsUpdate.MAX_ADS_CAP}).`);
+                showToast('Mode en ligne activé.');
+                if (getAuthToken()) setTimeout(() => { runIdempotentSync(); }, 300);
             } else {
-                saveRootState();
-                render();
+                showToast('Mode hors ligne activé.');
             }
         });
 
-                const btnAutoRepair = document.getElementById('btn-run-auto-repair');
+        const btnAutoRepair = document.getElementById('btn-run-auto-repair');
         if (btnAutoRepair && SelfHeal) {
             btnAutoRepair.addEventListener('click', async () => {
                 const res = SelfHeal.runFullSystemRepair(root, createDefaultRootState);
                 root = res.repairedRoot;
                 const cacheActions = await SelfHeal.repairServiceWorkerAndCaches(saveRootState);
                 render();
-                const summary = res.report.repairsCount > 0
+                showToast(res.report.repairsCount > 0
                     ? `${res.report.repairsCount} anomalie(s) réparée(s) automatiquement.`
-                    : `Système sain (${cacheActions.join(', ') || '0 anomalie détectée'}).`;
-                showToast(summary);
+                    : `Système sain (${cacheActions.join(', ') || '0 anomalie détectée'}).`);
             });
         }
 
-        document.getElementById('btn-simulate-mandatory-update').addEventListener('click', () => {
-            AdsUpdate.triggerMandatoryUpdateCheck(root);
-            saveRootState();
-            render();
-        });
-
-        document.getElementById('btn-start-mandatory-update').addEventListener('click', () => {
-            AdsUpdate.startMandatoryUpdateSequence(root, saveRootState, () => {
-                render();
-                showToast('Application à jour ! Profite de ton espace sans publicité.');
-            });
-        });
-
-        document.getElementById('btn-next-queued-ad').addEventListener('click', () => {
-            AdsUpdate.advanceToNextQueuedAd();
-        });
-
-        document.getElementById('btn-finish-update-modal').addEventListener('click', () => {
-            AdsUpdate.closeCompletedUpdateModal();
-        });
-
-        document.getElementById('account-form').addEventListener('submit', async (e) => {
+        on('account-form', 'submit', async (e) => {
             e.preventDefault();
-            const mode = e.submitter ? e.submitter.value : 'update';
+            const mode = 'update';
             const name = document.getElementById('acc-name').value.trim();
             const contact = document.getElementById('acc-contact').value.trim();
             const university = document.getElementById('acc-university').value.trim() || 'Université RDC';
-            const matricule = document.getElementById('acc-matricule').value.trim() || ('ETU-2026-' + Math.floor(15000 + Math.random() * 9000));
+            const matricule = document.getElementById('acc-matricule').value.trim();
             const academicYear = document.getElementById('acc-year').value.trim() || '2026-2027';
             const pinInput = document.getElementById('acc-pin').value.trim();
+
             if (!name) { showToast('Nom ou pseudo requis.', 'error'); return; }
             if (pinInput && !/^\d{4}$/.test(pinInput)) { showToast('PIN sur 4 chiffres requis.', 'error'); return; }
-            if (mode === 'create') {
-                const newId = Storage.generateUuid();
-                const chosenPin = pinInput || '1234';
-                const salt = Storage.generateSalt();
-                const newAcc = createAccountData({
-                    studentId: newId, name, contact: contact || 'non-renseigne',
-                    authSalt: salt, pinHash: await Storage.hashSecret(chosenPin, salt),
-                    passwordHash: await Storage.hashSecret(chosenPin, salt), pinHint: chosenPin,
-                    university, matricule, academicYear, verificationStatus: 'en_attente'
-                });
-                root.accounts[newId] = newAcc;
-                root.activeAccountId = newId;
-                enqueueSyncOperation(newAcc, 'account_create', { studentId: newId });
-            } else {
+
+            {
                 const acc = getActiveAccount();
                 acc.name = name;
-                acc.contact = contact || acc.contact;
+                if (normalizeContact(contact) !== normalizeContact(acc.contact)) { showToast('Le contact de connexion ne peut pas être remplacé depuis le profil.', 'error'); return; }
                 acc.university = university;
-                acc.matricule = matricule;
+                if (matricule !== acc.matricule) { showToast('Le matricule officiel est fixé à la création du compte.', 'error'); return; }
                 acc.academicYear = academicYear;
                 if (pinInput) await hydrateAccountHashes(acc, pinInput, null);
                 enqueueSyncOperation(acc, 'account_update', { studentId: acc.studentId });
@@ -1319,13 +2446,16 @@
             showToast('Compte enregistré.');
         });
 
-        document.getElementById('btn-save-settings').addEventListener('click', () => {
+        on('btn-save-settings', 'click', () => {
             const acc = getActiveAccount();
             const oldCur = acc.settings.currency;
-            const newCur = document.getElementById('setting-currency').value;
+            const newCur = document.getElementById('setting-currency').value === 'CDF' ? 'CDF' : 'USD';
             const newRate = Math.max(100, Number(document.getElementById('setting-rate').value) || 2800);
+
             if (newCur !== oldCur) {
-                for (const ch of CHANNELS) acc.channelBalances[ch] = convertAmount(acc.channelBalances[ch] || 0, oldCur, newCur, newRate);
+                for (const ch of CHANNELS) {
+                    acc.channelBalances[ch] = convertAmount(acc.channelBalances[ch] || 0, oldCur, newCur, newRate);
+                }
                 acc.matelas.balance = convertAmount(acc.matelas.balance || 0, oldCur, newCur, newRate);
                 acc.matelas.target = convertAmount(acc.matelas.target || 0, oldCur, newCur, newRate);
                 acc.settings.weeklyBudgetAnchor = convertAmount(acc.settings.weeklyBudgetAnchor || 45, oldCur, newCur, newRate);
@@ -1334,20 +2464,28 @@
             acc.settings.rate = newRate;
             acc.settings.rhythmThreshold = Math.min(1, Math.max(0.2, (Number(document.getElementById('setting-threshold').value) || 80) / 100));
             acc.settings.weekDaysRemaining = Math.min(14, Math.max(1, Number(document.getElementById('setting-week-days').value) || 6));
+            enqueueSyncOperation(acc, 'settings_saved', {});
             saveRootState();
             render();
             showToast('Repères appliqués.');
         });
 
-        document.getElementById('btn-sync-now').addEventListener('click', runIdempotentSync);
-        document.getElementById('period-select').addEventListener('change', (e) => {
+        on('btn-sync-now', 'click', () => {
+            if (!getAuthToken()) {
+                showToast('Connecte-toi avec un compte cloud pour synchroniser.', 'warning');
+                return;
+            }
+            runIdempotentSync();
+        });
+
+        on('period-select', 'change', (e) => {
             getActiveAccount().activePeriodId = e.target.value;
             saveRootState();
             render();
         });
-        document.getElementById('btn-new-period').addEventListener('click', () => document.getElementById('new-period-box').classList.toggle('hidden'));
-        document.getElementById('btn-cancel-period').addEventListener('click', () => document.getElementById('new-period-box').classList.add('hidden'));
-        document.getElementById('btn-create-period').addEventListener('click', () => {
+        on('btn-new-period', 'click', () => document.getElementById('new-period-box').classList.toggle('hidden'));
+        on('btn-cancel-period', 'click', () => document.getElementById('new-period-box').classList.add('hidden'));
+        on('btn-create-period', 'click', () => {
             const acc = getActiveAccount();
             const label = document.getElementById('new-period-label').value.trim();
             if (!label) return;
@@ -1356,55 +2494,64 @@
             acc.activePeriodId = pid;
             document.getElementById('new-period-label').value = '';
             document.getElementById('new-period-box').classList.add('hidden');
+            enqueueSyncOperation(acc, 'period_created', { periodId: pid });
             saveRootState();
             render();
         });
 
-        document.getElementById('btn-load-demo').addEventListener('click', loadHomeWeekScenario);
-        document.getElementById('btn-advance-day').addEventListener('click', () => {
+        on('btn-load-demo', 'click', loadHomeWeekScenario);
+
+        on('btn-advance-day', 'click', () => {
             const acc = getActiveAccount();
             const ch = ensureChallengeState(acc);
-            const rhythm = computeRhythm(acc);
-            if (rhythm.status === 'depassement') ch.streakDays = 0;
+            if (computeRhythm(acc).status === 'depassement') ch.streakDays = 0;
             acc.simDay += 1;
             if (acc.settings.weekDaysRemaining > 1) acc.settings.weekDaysRemaining -= 1;
             triggerDueReminders(acc);
+            enqueueSyncOperation(acc, 'day_advanced', { simDay: acc.simDay });
             saveRootState();
             render();
         });
 
-        document.getElementById('btn-open-draw').addEventListener('click', () => {
+        on('btn-open-draw', 'click', () => {
             matelasActionMode = 'draw';
             document.getElementById('matelas-action-title').textContent = 'Puiser dans le matelas (vers canal courant)';
             document.getElementById('matelas-action-box').classList.remove('hidden');
         });
-        document.getElementById('btn-open-topup').addEventListener('click', () => {
+        on('btn-open-topup', 'click', () => {
             matelasActionMode = 'topup';
             document.getElementById('matelas-action-title').textContent = 'Ajouter à la réserve unforeseen';
             document.getElementById('matelas-action-box').classList.remove('hidden');
         });
-        document.getElementById('btn-close-matelas-box').addEventListener('click', () => {
+        on('btn-close-matelas-box', 'click', () => {
             matelasActionMode = null;
             document.getElementById('matelas-action-box').classList.add('hidden');
         });
 
-        document.getElementById('btn-confirm-matelas-action').addEventListener('click', () => {
+        on('btn-confirm-matelas-action', 'click', () => {
+            if (!matelasActionMode) return;
             const acc = getActiveAccount();
             const ref = acc.settings.currency;
             const rate = acc.settings.rate;
             const amount = Number(document.getElementById('matelas-amount').value);
             const currency = document.getElementById('matelas-currency').value;
             const channel = document.getElementById('matelas-channel').value;
-            const reason = document.getElementById('matelas-reason').value.trim() || (matelasActionMode === 'draw' ? 'Imprévu matelas' : 'Reconstitution réserve');
+            const reason = document.getElementById('matelas-reason').value.trim() ||
+                (matelasActionMode === 'draw' ? 'Imprévu matelas' : 'Reconstitution réserve');
+
             if (!amount || amount <= 0) { showToast('Montant invalide.', 'error'); return; }
             const amtInRef = convertAmount(amount, currency, ref, rate);
+
             if (matelasActionMode === 'draw') {
                 if (amtInRef > acc.matelas.balance + 1e-9) { showToast('Solde matelas insuffisant.', 'error'); return; }
                 acc.matelas.balance = Math.max(0, acc.matelas.balance - amtInRef);
                 acc.matelas.needsReconstitutionAlert = true;
                 acc.channelBalances[channel] = (Number(acc.channelBalances[channel]) || 0) + amtInRef;
                 acc.matelas.history.push({ id: Storage.generateUuid(), day: acc.simDay, kind: 'draw', amount, currency, channel, reason });
-                acc.entries.push({ id: Storage.generateUuid(), day: acc.simDay, periodId: acc.activePeriodId, type: 'imprevu', amount, currency, rateApplied: rate, channel, category: 'matelas unforeseen', motif: reason, contextState: 'normal' });
+                acc.entries.push({
+                    id: Storage.generateUuid(), day: acc.simDay, periodId: acc.activePeriodId, type: 'imprevu',
+                    amount, currency, rateApplied: rate, channel, category: 'matelas unforeseen', motif: reason, contextState: 'normal'
+                });
             } else {
                 const currentChBalance = Number(acc.channelBalances[channel]) || 0;
                 if (amtInRef > currentChBalance + 1e-9) { showToast(`Solde insuffisant sur ${channel}.`, 'error'); return; }
@@ -1413,21 +2560,26 @@
                 if (acc.matelas.balance >= acc.matelas.target) acc.matelas.needsReconstitutionAlert = false;
                 acc.matelas.history.push({ id: Storage.generateUuid(), day: acc.simDay, kind: 'topup', amount, currency, channel, reason });
             }
+
             document.getElementById('matelas-amount').value = '';
             document.getElementById('matelas-reason').value = '';
             document.getElementById('matelas-action-box').classList.add('hidden');
+            enqueueSyncOperation(acc, 'matelas_moved', { mode: matelasActionMode });
             saveRootState();
             render();
             showToast('Mouvement de réserve enregistré.');
         });
 
-        document.querySelectorAll('.entry-tab').forEach(btn => btn.addEventListener('click', () => setEntryTab(btn.dataset.entryType)));
+        document.querySelectorAll('.entry-tab').forEach((btn) => {
+            btn.addEventListener('click', () => setEntryTab(btn.dataset.entryType));
+        });
 
-        document.getElementById('quick-entry-form').addEventListener('submit', (e) => {
+        on('quick-entry-form', 'submit', (e) => {
             e.preventDefault();
             const acc = getActiveAccount();
             const ref = acc.settings.currency;
             const rate = acc.settings.rate;
+
             if (currentEntryTab === 'a_venir') {
                 const title = document.getElementById('upcoming-title').value.trim();
                 if (!title) { showToast('Titre requis.', 'error'); return; }
@@ -1435,59 +2587,100 @@
                 const estAmount = Math.max(0, Number(document.getElementById('upcoming-amount').value) || 0);
                 const currency = document.getElementById('upcoming-currency').value;
                 const entryId = Storage.generateUuid();
-                acc.entries.push({ id: entryId, day: acc.simDay, periodId: acc.activePeriodId, type: 'a_venir', amount: estAmount || null, currency, rateApplied: rate, channel: null, category: 'à venir', motif: title, contextState: 'normal' });
-                acc.reminders.push({ id: Storage.generateUuid(), sourceEntryId: entryId, title, estimatedAmount: estAmount, currency, dueDay: acc.simDay + daysOffset, etat: daysOffset === 0 ? 'declenche' : 'planifie' });
+
+                acc.entries.push({
+                    id: entryId, day: acc.simDay, periodId: acc.activePeriodId, type: 'a_venir',
+                    amount: estAmount || null, currency, rateApplied: rate, channel: null,
+                    category: 'à venir', motif: title, contextState: 'normal'
+                });
+                acc.reminders.push({
+                    id: Storage.generateUuid(), sourceEntryId: entryId, title, estimatedAmount: estAmount, currency,
+                    dueDay: acc.simDay + daysOffset, etat: daysOffset === 0 ? 'declenche' : 'planifie'
+                });
                 document.getElementById('upcoming-title').value = '';
                 document.getElementById('upcoming-amount').value = '';
             } else if (currentEntryTab === 'note') {
                 const text = document.getElementById('note-text').value.trim();
                 if (!text) { showToast('Texte requis.', 'error'); return; }
-                acc.entries.push({ id: Storage.generateUuid(), day: acc.simDay, periodId: acc.activePeriodId, type: 'note', amount: null, currency: null, rateApplied: rate, channel: null, category: null, motif: text, contextState: document.getElementById('note-state').value });
+                acc.entries.push({
+                    id: Storage.generateUuid(), day: acc.simDay, periodId: acc.activePeriodId, type: 'note',
+                    amount: null, currency: null, rateApplied: rate, channel: null, category: null,
+                    motif: text, contextState: document.getElementById('note-state').value
+                });
                 document.getElementById('note-text').value = '';
             } else {
                 const amount = Number(document.getElementById('entry-amount').value);
                 if (!amount || amount <= 0) { showToast('Montant invalide.', 'error'); return; }
                 const currency = document.getElementById('entry-currency').value;
                 const channel = document.getElementById('entry-channel').value;
-                const category = document.getElementById('entry-category').value.trim() || (currentEntryTab === 'entree' ? 'entrée' : 'dépense');
+                const category = document.getElementById('entry-category').value.trim() ||
+                    (currentEntryTab === 'entree' ? 'entrée' : 'dépense');
                 const motif = document.getElementById('entry-motif').value.trim() || category;
                 const amtInRef = convertAmount(amount, currency, ref, rate);
+                const channelBalance = Number(acc.channelBalances[channel]) || 0;
+
                 if (currentEntryTab === 'entree') {
-                    acc.channelBalances[channel] = (Number(acc.channelBalances[channel]) || 0) + amtInRef;
+                    acc.channelBalances[channel] = channelBalance + amtInRef;
                     if (amtInRef > acc.settings.weeklyBudgetAnchor) acc.settings.weeklyBudgetAnchor = amtInRef;
                 } else {
-                    acc.channelBalances[channel] = Math.max(0, (Number(acc.channelBalances[channel]) || 0) - amtInRef);
+                    if (amtInRef > channelBalance + 1e-6) {
+                        showToast(`Solde insuffisant sur ${channel}. Dépense non enregistrée.`, 'warning');
+                        return;
+                    }
+                    acc.channelBalances[channel] = channelBalance - amtInRef;
                 }
-                acc.entries.push({ id: Storage.generateUuid(), day: acc.simDay, periodId: acc.activePeriodId, type: currentEntryTab, amount, currency, rateApplied: rate, channel, category, motif, contextState: document.getElementById('movement-context').value });
+
+                acc.entries.push({
+                    id: Storage.generateUuid(), day: acc.simDay, periodId: acc.activePeriodId, type: currentEntryTab,
+                    amount, currency, rateApplied: rate, channel, category, motif,
+                    contextState: document.getElementById('movement-context').value
+                });
                 document.getElementById('entry-amount').value = '';
                 document.getElementById('entry-motif').value = '';
             }
-            if (root.isOnline) AdsUpdate.accumulateSilentAdWhenOnline(root, 'quick_entry');
+
+            enqueueSyncOperation(acc, 'entry_saved', { type: currentEntryTab });
             saveRootState();
             render();
             showToast('Enregistré.');
         });
 
-        document.getElementById('btn-trigger-due').addEventListener('click', () => {
-            triggerDueReminders(getActiveAccount());
+        on('btn-trigger-due', 'click', () => {
+            const acc = getActiveAccount();
+            triggerDueReminders(acc);
+            enqueueSyncOperation(acc, 'reminders_triggered', {});
             saveRootState();
             render();
         });
 
-        document.getElementById('reminders-list').addEventListener('click', (e) => {
+        on('reminders-list', 'click', (e) => {
             const btn = e.target.closest('button[data-action]');
             if (!btn) return;
             const acc = getActiveAccount();
             const ref = acc.settings.currency;
             const rate = acc.settings.rate;
-            const rem = acc.reminders.find(r => r.id === btn.dataset.id);
+            const rem = acc.reminders.find((r) => r.id === btn.dataset.id);
             if (!rem) return;
+
             if (btn.dataset.action === 'confirm-reminder') {
-                const paidAmount = Number(document.querySelector(`input[data-confirm-amt="${rem.id}"]`)?.value);
-                const channel = document.querySelector(`select[data-confirm-ch="${rem.id}"]`)?.value || 'M-Pesa';
+                const amountInput = [...document.querySelectorAll('input[data-confirm-amt]')].find((el) => el.dataset.confirmAmt === rem.id);
+                const channelInput = [...document.querySelectorAll('select[data-confirm-ch]')].find((el) => el.dataset.confirmCh === rem.id);
+                const paidAmount = Number(amountInput?.value);
+                const channel = channelInput?.value || 'M-Pesa';
                 if (!paidAmount || paidAmount <= 0) return;
-                acc.channelBalances[channel] = Math.max(0, (Number(acc.channelBalances[channel]) || 0) - convertAmount(paidAmount, rem.currency || ref, ref, rate));
-                acc.entries.push({ id: Storage.generateUuid(), day: acc.simDay, periodId: acc.activePeriodId, type: 'depense', amount: paidAmount, currency: rem.currency || ref, rateApplied: rate, channel, category: 'échéance confirmée', motif: rem.title, contextState: 'normal' });
+
+                const amtInRef = convertAmount(paidAmount, rem.currency || ref, ref, rate);
+                const channelBalance = Number(acc.channelBalances[channel]) || 0;
+                if (amtInRef > channelBalance + 1e-9) {
+                    showToast(`Solde insuffisant sur ${channel}.`, 'error');
+                    return;
+                }
+                acc.channelBalances[channel] = channelBalance - amtInRef;
+                acc.entries.push({
+                    id: Storage.generateUuid(), day: acc.simDay, periodId: acc.activePeriodId, type: 'depense',
+                    amount: paidAmount, currency: rem.currency || ref, rateApplied: rate, channel,
+                    category: 'échéance confirmée', motif: rem.title, contextState: 'normal'
+                });
                 rem.etat = 'confirme';
             } else if (btn.dataset.action === 'postpone-reminder') {
                 rem.dueDay += 2;
@@ -1495,82 +2688,104 @@
             } else if (btn.dataset.action === 'cancel-reminder') {
                 rem.etat = 'annule';
             }
+            enqueueSyncOperation(acc, 'reminder_updated', { reminderId: rem.id });
             saveRootState();
             render();
         });
 
-        document.getElementById('history-list').addEventListener('click', (e) => {
+        on('history-list', 'click', (e) => {
             const delBtn = e.target.closest('button[data-delete-entry]');
             if (delBtn) deleteEntryAndRecalculate(delBtn.dataset.deleteEntry);
         });
+        on('history-type-filter', 'change', () => renderHistory(getActiveAccount()));
+        on('history-search-input', 'input', () => renderHistory(getActiveAccount()));
 
-        document.getElementById('history-type-filter').addEventListener('change', () => renderHistory(getActiveAccount()));
-        const searchInput = document.getElementById('history-search-input');
-        if (searchInput) searchInput.addEventListener('input', () => renderHistory(getActiveAccount()));
-
-        document.getElementById('btn-export-json').addEventListener('click', () => {
-            const jsonStr = JSON.stringify(getActiveAccount(), null, 2);
+        on('btn-export-json', 'click', () => {
+            const acc = getActiveAccount();
+            // Les empreintes de mot de passe et de PIN ne sont jamais exportées.
+            const { passwordHash, pinHash, authSalt, remoteSnapshotUpdatedAt, ...exportable } = acc;
+            const jsonStr = JSON.stringify(exportable, null, 2);
             document.getElementById('export-box-title').textContent = 'Export JSON (Sauvegarde compte)';
             document.getElementById('export-textarea').value = jsonStr;
             document.getElementById('export-box').classList.remove('hidden');
-            downloadTextFile(`homewise-backup-${getActiveAccount().matricule}.json`, jsonStr, 'application/json');
+            downloadTextFile(`homewise-backup-${acc.matricule}.json`, jsonStr, 'application/json');
         });
 
-        document.getElementById('btn-export-csv').addEventListener('click', () => {
+        on('btn-export-csv', 'click', () => {
+            const acc = getActiveAccount();
             const lines = ['id;jour;type;categorie;montant;devise;canal;motif'];
-            for (const item of getActiveAccount().entries) {
-                lines.push([item.id, item.day, item.type, item.category ?? '', item.amount ?? '', item.currency ?? '', item.channel ?? '', item.motif ?? ''].join(';'));
+            for (const item of acc.entries) {
+                lines.push([item.id, item.day, item.type, item.category ?? '', item.amount ?? '', item.currency ?? '', item.channel ?? '', item.motif ?? '']
+                    .map(csvCell).join(';'));
             }
             const csvStr = lines.join('\n');
             document.getElementById('export-box-title').textContent = 'Export CSV (Tableur Excel)';
             document.getElementById('export-textarea').value = csvStr;
             document.getElementById('export-box').classList.remove('hidden');
-            downloadTextFile(`homewise-carnet-${getActiveAccount().matricule}.csv`, csvStr, 'text/csv;charset=utf-8');
+            downloadTextFile(`homewise-carnet-${acc.matricule}.csv`, csvStr, 'text/csv;charset=utf-8');
         });
 
-        const importInput = document.getElementById('btn-import-json-file');
-        if (importInput) {
-            importInput.addEventListener('change', (e) => {
-                const file = e.target.files && e.target.files[0];
-                if (!file) return;
-                const reader = new FileReader();
-                reader.onload = () => {
-                    try {
-                        const imported = JSON.parse(String(reader.result || ''));
-                        if (!imported || !imported.studentId || !imported.channelBalances) {
-                            showToast('Fichier JSON invalide.', 'error');
-                            return;
-                        }
-                        root.accounts[imported.studentId] = imported;
-                        root.activeAccountId = imported.studentId;
-                        saveRootState();
-                        render();
-                        showToast(`Sauvegarde restaurée pour ${imported.name}.`);
-                    } catch (_) {
-                        showToast('Impossible de lire le fichier JSON.', 'error');
+        on('btn-import-json-file', 'change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                try {
+                    const imported = JSON.parse(String(reader.result || ''));
+                    if (!imported || typeof imported !== 'object' || !isSafeKey(imported.studentId) ||
+                        !imported.channelBalances || typeof imported.channelBalances !== 'object') {
+                        showToast('Fichier JSON invalide.', 'error');
+                        return;
                     }
-                };
-                reader.readAsText(file);
-                e.target.value = '';
-            });
-        }
+                    delete imported.pinHint;
+                    // Un compte déjà présent garde ses propres empreintes de connexion.
+                    const existing = Object.prototype.hasOwnProperty.call(root.accounts, imported.studentId)
+                        ? root.accounts[imported.studentId]
+                        : null;
+                    imported.authSalt = existing?.authSalt || imported.authSalt || Storage.generateSalt();
+                    imported.passwordHash = existing?.passwordHash || imported.passwordHash || Storage.fallbackHashHex(Storage.generateUuid());
+                    imported.pinHash = existing?.pinHash || imported.pinHash || Storage.fallbackHashHex(Storage.generateUuid());
+                    if (!Array.isArray(imported.syncQueue)) imported.syncQueue = [];
+                    if (!Array.isArray(imported.syncedKeys)) imported.syncedKeys = [];
+                    if (SelfHeal) SelfHeal.repairAccountIntegrity(imported);
 
-        document.getElementById('btn-copy-export').addEventListener('click', async () => {
+                    root.accounts[imported.studentId] = imported;
+                    root.activeAccountId = imported.studentId;
+                    setAuthToken(null);
+                    verifiedPrimeAccountId = null;
+                    root.isLocked = true;
+                    saveRootState();
+                    render();
+                    showToast(`Sauvegarde restaurée pour ${imported.name}. Saisis ton PIN pour continuer.`);
+                } catch (_) {
+                    showToast('Impossible de lire le fichier JSON.', 'error');
+                }
+            };
+            reader.readAsText(file);
+            e.target.value = '';
+        });
+
+        on('btn-copy-export', 'click', async () => {
             const ta = document.getElementById('export-textarea');
             if (!ta.value) return;
             if (navigator.clipboard) {
-                try { await navigator.clipboard.writeText(ta.value); showToast('Copié dans le presse-papiers.'); return; } catch (_) {}
+                try {
+                    await navigator.clipboard.writeText(ta.value);
+                    showToast('Copié dans le presse-papiers.');
+                    return;
+                } catch (_) {}
             }
             ta.focus();
             ta.select();
         });
 
-        document.getElementById('btn-close-export').addEventListener('click', () => document.getElementById('export-box').classList.add('hidden'));
-        document.getElementById('btn-reset-data').addEventListener('click', () => document.getElementById('reset-confirm-box').classList.remove('hidden'));
-        document.getElementById('btn-cancel-reset').addEventListener('click', () => document.getElementById('reset-confirm-box').classList.add('hidden'));
-        document.getElementById('btn-confirm-reset').addEventListener('click', async () => {
+        on('btn-close-export', 'click', () => document.getElementById('export-box').classList.add('hidden'));
+        on('btn-reset-data', 'click', () => document.getElementById('reset-confirm-box').classList.remove('hidden'));
+        on('btn-cancel-reset', 'click', () => document.getElementById('reset-confirm-box').classList.add('hidden'));
+        on('btn-confirm-reset', 'click', () => {
+            setAuthToken(null);
+            verifiedPrimeAccountId = null;
             root = createDefaultRootState();
-            await initDefaultHashesIfNeeded();
             saveRootState();
             document.getElementById('reset-confirm-box').classList.add('hidden');
             render();
@@ -1578,8 +2793,40 @@
         });
     }
 
+    // ===== DÉMARRAGE =====
     bindEvents();
+
+    const resetTokenFromUrl = new URL(window.location.href).searchParams.get('resetToken');
+    if (resetTokenFromUrl) {
+        passwordResetToken = resetTokenFromUrl;
+        window.history.replaceState(null, '', window.location.pathname);
+        setPortalPane(0);
+        document.getElementById('password-reset-panel')?.classList.remove('hidden');
+    }
+
+    window.addEventListener('online', () => {
+        root.isOnline = true;
+        saveRootState();
+        render();
+        if (getAuthToken()) {
+            showToast('Connexion rétablie : synchronisation automatique en cours.');
+            setTimeout(() => { runIdempotentSync(); }, 300);
+        }
+    });
+    window.addEventListener('offline', () => {
+        root.isOnline = false;
+        saveRootState();
+        render();
+        showToast('Connexion interrompue : les modifications restent disponibles hors ligne.', 'warning');
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && navigator.onLine && getAuthToken() && root.isAuthenticated) {
+            setTimeout(() => { runIdempotentSync(); }, 300);
+        }
+    });
+
     setBottomNavTab(currentNavTab);
+
     if (SelfHeal) {
         SelfHeal.installGlobalCrashGuard(() => {
             root = SelfHeal.runFullSystemRepair(root, createDefaultRootState).repairedRoot;
@@ -1587,10 +2834,20 @@
             try { render(); } catch (_) {}
         });
     }
-    Storage.loadFromIdbOrLocal(createDefaultRootState, normalizeRootObject).then(async (loaded) => {
-        root = SelfHeal ? SelfHeal.runFullSystemRepair(loaded, createDefaultRootState).repairedRoot : loaded;
-        await initDefaultHashesIfNeeded();
-        saveRootState();
-        render();
+
+    render();
+
+    // Version enregistrée dans IndexedDB : utilisée seulement si elle est plus récente.
+    Storage.loadFromIdbOrLocal(createDefaultRootState, normalizeRootObject).then((loaded) => {
+        const currentTs = Date.parse(getActiveAccount()?.updatedAt || '') || 0;
+        const loadedAcc = loaded?.accounts?.[loaded?.activeAccountId];
+        const loadedTs = Date.parse(loadedAcc?.updatedAt || '') || 0;
+        if (loadedTs > currentTs) {
+            root = SelfHeal ? SelfHeal.runFullSystemRepair(loaded, createDefaultRootState).repairedRoot : loaded;
+            saveRootState();
+            render();
+        }
+    }).catch((error) => {
+        console.error('[HomeWise] Chargement IndexedDB impossible :', error);
     });
 })();

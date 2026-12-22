@@ -1,0 +1,25 @@
+# Secrets locaux
+.env
+.env.*
+!.env.example
+backups/
+.admin-bootstrap.txt
+
+# Dépendances et sorties
+node_modules/
+coverage/
+dist/
+build/
+
+# Journaux et fichiers temporaires
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+*.log
+hs_err_pid*.log
+.DS_Store
+Thumbs.db
+
+# Fichiers temporaires d’éditeur
+*.swp
+*.swo

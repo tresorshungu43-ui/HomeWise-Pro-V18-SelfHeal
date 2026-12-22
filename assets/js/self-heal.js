@@ -1,270 +1,373 @@
-/* ==========================================================================
-   HOMEWISE — SYSTÈME DE RÉPARATION GÉNÉRALE AUTOMATIQUE (assets/js/self-heal.js)
-   Auto-diagnostic au démarrage, réparation des structures corrompues,
-   recalcul des soldes, purge des caches bloqués et mode secours d'urgence.
-   ========================================================================== */
-
+/* HomeWise — auto-diagnostic et réparation (assets/js/self-heal.js).
+   Règle : aucune valeur financière n’est écrasée sans être conservée dans acc.repairBackup. */
 (function (global) {
     'use strict';
 
-    const CHANNELS = ['M-Pesa', 'Airtel Money', 'Espèces'];
-    let lastHealthReport = {
-        checkedAt: null,
-        repairsCount: 0,
-        fixes: [],
-        status: 'Sain'
-    };
+    const CHANNELS = Object.freeze(['M-Pesa', 'Airtel Money', 'Espèces']);
+    const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+    const MAX_BACKUP_ENTRIES = 200;
+    const CRASH_COOLDOWN_MS = 3000;
 
-    /**
-     * Répare automatiquement un compte étudiant corrompu ou incomplet
-     * sans jamais effacer l'historique légitime de l'étudiant.
-     */
-    function repairAccountIntegrity(acc, fallbackAccountFactory) {
+    let lastReport = { checkedAt: null, repairsCount: 0, fixes: [], status: 'Sain' };
+    let guardCallback = null;
+    let guardInstalled = false;
+    let errorHandlerRef = null;
+    let rejectionHandlerRef = null;
+
+    const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+    const isSafeKey = (key) => typeof key === 'string' && key.length > 0 && !DANGEROUS_KEYS.has(key);
+    const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+    const newId = (prefix) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const defaultPeriod = () => ({ id: 'per-s1-cours', label: 'Semestre 1 - Cours', type: 'cours' });
+
+    // Accepte aussi la saisie française : "1 250,50" ou "1\u00a0250,50".
+    function toNumber(value) {
+        if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+        if (typeof value !== 'string') return NaN;
+        const normalized = value.replace(/[\s\u00a0\u202f]/g, '').replace(',', '.').trim();
+        if (!normalized || !/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(normalized)) {
+            return NaN;
+        }
+        const parsed = Number(normalized);
+        return Number.isFinite(parsed) ? parsed : NaN;
+    }
+
+    function cloneSafeForBackup(value) {
+        if (value === null || typeof value !== 'object') return value;
+        try {
+            if (typeof structuredClone === 'function') return structuredClone(value);
+            return JSON.parse(JSON.stringify(value));
+        } catch (_) {
+            return String(value);
+        }
+    }
+
+    function repairAccountIntegrity(acc) {
         const fixes = [];
-        if (!acc || typeof acc !== 'object') return fixes;
+        if (!isObject(acc)) return fixes;
 
-        if (!acc.studentId) {
-            acc.studentId = 'stu-repaired-' + Date.now().toString(36);
-            acc.accountId = acc.studentId;
+        const backup = (field, value) => {
+            if (value === undefined) return;
+            if (!Array.isArray(acc.repairBackup)) acc.repairBackup = [];
+            acc.repairBackup.push({
+                field,
+                value: cloneSafeForBackup(value),
+                at: new Date().toISOString()
+            });
+            if (acc.repairBackup.length > MAX_BACKUP_ENTRIES) {
+                acc.repairBackup.splice(0, acc.repairBackup.length - MAX_BACKUP_ENTRIES);
+            }
+        };
+
+        const fixNumber = (target, key, isValid, fallback, label, options = {}) => {
+            if (!isObject(target) || !isSafeKey(key)) return;
+            const raw = hasOwn(target, key) ? target[key] : undefined;
+            const value = toNumber(raw);
+            if (Number.isFinite(value) && isValid(value)) {
+                const normalized = options.integer ? Math.trunc(value) : value;
+                if (raw !== normalized) target[key] = normalized;
+                return;
+            }
+            backup(label, raw);
+            target[key] = options.integer ? Math.trunc(fallback) : fallback;
+            fixes.push(`${label} corrigé`);
+        };
+
+        const fixList = (target, key, label) => {
+            if (!isObject(target) || !isSafeKey(key)) return;
+            const current = hasOwn(target, key) ? target[key] : undefined;
+            if (!Array.isArray(current)) {
+                backup(label, current);
+                target[key] = [];
+                fixes.push(`${label} : liste réparée`);
+                return;
+            }
+            const valid = current.filter(isObject);
+            if (valid.length !== current.length) {
+                backup(`${label} (éléments invalides)`, current.filter((item) => !isObject(item)));
+                target[key] = valid;
+                fixes.push(`${label} : éléments invalides retirés`);
+            }
+        };
+
+        if (typeof acc.studentId !== 'string' || !acc.studentId.trim()) {
+            if (acc.studentId !== undefined) backup('Identifiant étudiant', acc.studentId);
+            acc.studentId = newId('stu-repaired');
             fixes.push('Identifiant étudiant régénéré');
         }
-        if (!acc.name || typeof acc.name !== 'string') {
+        if (typeof acc.accountId !== 'string' || !acc.accountId.trim()) {
+            acc.accountId = acc.studentId;
+        }
+        if (typeof acc.name !== 'string' || !acc.name.trim()) {
+            if (acc.name !== undefined) backup('Nom du profil', acc.name);
             acc.name = 'Étudiant HomeWise';
             fixes.push('Nom du profil restauré');
         }
-        if (!acc.settings || typeof acc.settings !== 'object') {
+
+        if (!isObject(acc.settings)) {
+            backup('Paramètres', acc.settings);
             acc.settings = {
                 currency: 'USD',
                 rate: 2800,
-                rhythmThreshold: 0.80,
+                rhythmThreshold: 0.8,
                 weekDaysRemaining: 6,
                 weeklyBudgetAnchor: 45
             };
             fixes.push('Paramètres monétaires restaurés');
-        } else {
-            if (acc.settings.currency !== 'USD' && acc.settings.currency !== 'CDF') {
-                acc.settings.currency = 'USD';
-                fixes.push('Devise de référence corrigée (USD)');
-            }
-            if (!Number.isFinite(Number(acc.settings.rate)) || Number(acc.settings.rate) < 100) {
-                acc.settings.rate = 2800;
-                fixes.push('Taux de change invalide corrigé (2800)');
-            }
-            if (!Number.isFinite(Number(acc.settings.rhythmThreshold)) || acc.settings.rhythmThreshold <= 0 || acc.settings.rhythmThreshold > 1) {
-                acc.settings.rhythmThreshold = 0.80;
-                fixes.push('Seuil de rythme recalibré à 80%');
-            }
-            if (!Number.isFinite(Number(acc.settings.weekDaysRemaining)) || acc.settings.weekDaysRemaining < 1) {
-                acc.settings.weekDaysRemaining = 6;
-                fixes.push('Jours restants semaine corrigés');
-            }
+        }
+        const settings = acc.settings;
+        if (settings.currency !== 'USD' && settings.currency !== 'CDF') {
+            backup('Devise', settings.currency);
+            settings.currency = 'USD';
+            fixes.push('Devise de référence corrigée (USD)');
+        }
+        fixNumber(settings, 'rate', (n) => n >= 100, 2800, 'Taux de change');
+        fixNumber(settings, 'rhythmThreshold', (n) => n > 0 && n <= 1, 0.8, 'Seuil de rythme');
+        fixNumber(settings, 'weekDaysRemaining', (n) => n >= 1 && n <= 31, 6, 'Jours restants', { integer: true });
+        if (settings.weeklyBudgetAnchor !== undefined) {
+            const anchor = settings.currency === 'USD' ? 45 : Math.round(45 * settings.rate);
+            fixNumber(settings, 'weeklyBudgetAnchor', (n) => n >= 0, anchor, 'Budget hebdomadaire');
         }
 
-        // Réparation des canaux de paiement (NaN, négatifs, null)
-        if (!acc.channelBalances || typeof acc.channelBalances !== 'object') {
-            acc.channelBalances = { 'M-Pesa': 0, 'Airtel Money': 0, 'Espèces': 0 };
-            fixes.push('Canaux de paiement recréés');
-        } else {
-            for (const ch of CHANNELS) {
-                const rawVal = Number(acc.channelBalances[ch]);
-                if (!Number.isFinite(rawVal) || rawVal < 0) {
-                    acc.channelBalances[ch] = 0;
-                    fixes.push(`Solde corrompu corrigé sur ${ch}`);
-                }
+        if (!isObject(acc.channelBalances)) {
+            backup('Canaux', acc.channelBalances);
+            acc.channelBalances = {};
+        }
+        for (const channel of CHANNELS) {
+            if (!hasOwn(acc.channelBalances, channel) || acc.channelBalances[channel] === undefined) {
+                acc.channelBalances[channel] = 0;
             }
+            fixNumber(acc.channelBalances, channel, (n) => n >= 0, 0, `Solde ${channel}`);
         }
 
-        // Réparation du Matelas Unforeseen
-        if (!acc.matelas || typeof acc.matelas !== 'object') {
+        const defaultTarget = settings.currency === 'USD' ? 20 : Math.round(20 * settings.rate);
+        if (!isObject(acc.matelas)) {
+            backup('Matelas', acc.matelas);
             acc.matelas = {
-                id: 'mat-' + Date.now().toString(36),
+                id: newId('mat'),
                 studentId: acc.studentId,
                 protected: true,
                 balance: 0,
-                target: acc.settings.currency === 'USD' ? 20 : 56000,
+                target: defaultTarget,
                 needsReconstitutionAlert: false,
                 history: []
             };
-            fixes.push('Réserve Matelas Unforeseen restaurée');
-        } else {
-            if (!Number.isFinite(Number(acc.matelas.balance)) || Number(acc.matelas.balance) < 0) {
-                acc.matelas.balance = 0;
-                fixes.push('Solde Matelas négatif/NaN remis à 0');
-            }
-            if (!Number.isFinite(Number(acc.matelas.target)) || Number(acc.matelas.target) <= 0) {
-                acc.matelas.target = acc.settings.currency === 'USD' ? 20 : 56000;
-                fixes.push('Objectif Matelas recalibré');
-            }
-            if (!Array.isArray(acc.matelas.history)) {
-                acc.matelas.history = [];
-                fixes.push('Historique Matelas réparé');
-            }
+            fixes.push('Réserve Matelas restaurée');
         }
+        fixNumber(acc.matelas, 'balance', (n) => n >= 0, 0, 'Solde Matelas');
+        fixNumber(acc.matelas, 'target', (n) => n > 0, defaultTarget, 'Objectif Matelas');
+        fixList(acc.matelas, 'history', 'Historique Matelas');
 
-        // Réparation des périodes académiques
-        if (!Array.isArray(acc.periods) || acc.periods.length === 0) {
-            acc.periods = [{ id: 'per-s1-cours', label: 'Semestre 1 - Cours', type: 'cours' }];
-            acc.activePeriodId = 'per-s1-cours';
+        fixList(acc, 'periods', 'Périodes');
+        acc.periods = acc.periods.filter((p) => typeof p.id === 'string' && p.id.trim().length > 0);
+        const periodsLost = acc.periods.length === 0;
+        if (periodsLost) {
+            acc.periods = [defaultPeriod()];
             fixes.push('Période académique par défaut recréée');
-        } else if (!acc.periods.some(p => p && p.id === acc.activePeriodId)) {
+        }
+        if (!acc.periods.some((p) => p.id === acc.activePeriodId)) {
             acc.activePeriodId = acc.periods[0].id;
             fixes.push('Période active rattachée');
         }
 
-        // Réparation des écritures du carnet et rappels
-        if (!Array.isArray(acc.entries)) {
-            acc.entries = [];
-            fixes.push('Liste des écritures du carnet réparée');
-        } else {
-            const validEntries = acc.entries.filter(e => e && typeof e === 'object');
-            if (validEntries.length !== acc.entries.length) {
-                acc.entries = validEntries;
-                fixes.push('Écritures nulles purgées du carnet');
+        fixList(acc, 'entries', 'Carnet');
+        const seenIds = new Set();
+        for (const entry of acc.entries) {
+            if (typeof entry.id !== 'string' || !entry.id.trim() || seenIds.has(entry.id)) {
+                entry.id = newId('ent');
+                fixes.push('Identifiant d’écriture régénéré');
             }
-            for (const e of acc.entries) {
-                if (!e.id) e.id = 'ent-' + Math.random().toString(36).slice(2, 9);
-                if (!e.periodId) e.periodId = acc.activePeriodId;
-                if (e.amount !== null && e.amount !== undefined && !Number.isFinite(Number(e.amount))) {
-                    e.amount = 0;
-                    fixes.push(`Montant corrompu corrigé sur l'écriture "${e.motif || e.id}"`);
-                }
+            seenIds.add(entry.id);
+            if (typeof entry.periodId !== 'string' || !entry.periodId.trim() || periodsLost) {
+                entry.periodId = acc.activePeriodId;
+            }
+            if (entry.amount !== null && entry.amount !== undefined) {
+                fixNumber(entry, 'amount', () => true, 0, `Montant ${entry.motif || entry.id}`);
             }
         }
 
-        if (!Array.isArray(acc.reminders)) {
-            acc.reminders = [];
-            fixes.push('Liste des rappels réparée');
-        } else {
-            acc.reminders = acc.reminders.filter(r => r && typeof r === 'object');
+        fixList(acc, 'reminders', 'Rappels');
+        fixList(acc, 'syncQueue', 'File de synchronisation');
+        const rawKeys = Array.isArray(acc.syncedKeys) ? acc.syncedKeys : [];
+        const uniqueKeys = [...new Set(rawKeys.filter((k) => typeof k === 'string' && k.trim().length > 0))];
+        if (uniqueKeys.length !== rawKeys.length) {
+            backup('Clés de synchronisation', rawKeys);
+            fixes.push('Clés de synchronisation nettoyées');
         }
+        acc.syncedKeys = uniqueKeys;
 
-        if (!Array.isArray(acc.syncQueue)) {
-            acc.syncQueue = [];
-            fixes.push('File de synchronisation réparée');
-        }
-        if (!Array.isArray(acc.syncedKeys)) {
-            acc.syncedKeys = [];
-        }
-
-        // Déduplication des clés de synchronisation
-        const uniqueSynced = Array.from(new Set(acc.syncedKeys));
-        if (uniqueSynced.length !== acc.syncedKeys.length) {
-            acc.syncedKeys = uniqueSynced;
-            fixes.push('Doublons de synchronisation nettoyés');
-        }
-
-        if (!Number.isFinite(Number(acc.simDay)) || Number(acc.simDay) < 1) {
-            acc.simDay = 1;
-            fixes.push('Jour de simulation remis à 1');
-        }
-
+        fixNumber(acc, 'simDay', (n) => n >= 1, 1, 'Jour de simulation', { integer: true });
         return fixes;
     }
 
-    /**
-     * Audit et auto-réparation complète de l'état racine de l'application
-     */
     function runFullSystemRepair(rootState, defaultFactory) {
-        const allFixes = [];
-        if (!rootState || typeof rootState !== 'object') {
-            return {
-                repairedRoot: defaultFactory(),
-                report: {
-                    checkedAt: new Date().toLocaleTimeString('fr-FR'),
-                    repairsCount: 1,
-                    fixes: ['État global corrompu remplacé par la structure saine'],
-                    status: 'Réparé'
+        const factory = typeof defaultFactory === 'function'
+            ? defaultFactory
+            : () => ({ accounts: {}, activeAccountId: null });
+        const fixes = [];
+        let root = rootState;
+
+        if (!isObject(root)) {
+            const previousRoot = root;
+            root = factory();
+            if (!isObject(root)) root = { accounts: {}, activeAccountId: null };
+            if (previousRoot !== undefined && previousRoot !== null) {
+                root.quarantine = Array.isArray(root.quarantine) ? root.quarantine : [];
+                root.quarantine.push({ id: '__root__', value: cloneSafeForBackup(previousRoot), at: new Date().toISOString() });
+            }
+            fixes.push('État global corrompu remplacé par une structure saine');
+        }
+        if (!isObject(root.accounts)) {
+            root.accounts = {};
+            fixes.push('Table des comptes recréée');
+        }
+
+        // Les comptes illisibles sont mis de côté, jamais détruits.
+        for (const id of Object.keys(root.accounts)) {
+            if (!hasOwn(root.accounts, id)) continue;
+            const accountValue = root.accounts[id];
+            if (isSafeKey(id) && isObject(accountValue)) continue;
+            if (!Array.isArray(root.quarantine)) root.quarantine = [];
+            root.quarantine.push({ id, value: cloneSafeForBackup(accountValue), at: new Date().toISOString() });
+            delete root.accounts[id];
+            fixes.push('Compte illisible mis en quarantaine');
+        }
+
+        if (Object.keys(root.accounts).length === 0) {
+            const fresh = factory();
+            if (isObject(fresh) && isObject(fresh.accounts)) {
+                for (const id of Object.keys(fresh.accounts)) {
+                    if (isSafeKey(id) && isObject(fresh.accounts[id])) {
+                        root.accounts[id] = fresh.accounts[id];
+                    }
                 }
-            };
+                if (fresh.activeAccountId) root.activeAccountId = fresh.activeAccountId;
+                if (Object.keys(root.accounts).length) fixes.push('Comptes par défaut restaurés');
+            }
         }
 
-        if (!rootState.accounts || typeof rootState.accounts !== 'object' || Object.keys(rootState.accounts).length === 0) {
-            const fresh = defaultFactory();
-            rootState.accounts = fresh.accounts;
-            rootState.activeAccountId = fresh.activeAccountId;
-            allFixes.push('Comptes étudiants restaurés suite à une table vide');
+        const ids = Object.keys(root.accounts);
+        if (ids.length && !ids.includes(root.activeAccountId)) {
+            root.activeAccountId = ids[0];
+            fixes.push('Compte actif réassigné');
+        }
+        for (const id of ids) {
+            fixes.push(...repairAccountIntegrity(root.accounts[id]));
         }
 
-        if (!rootState.accounts[rootState.activeAccountId]) {
-            rootState.activeAccountId = Object.keys(rootState.accounts)[0];
-            allFixes.push('Compte actif réassigné automatiquement');
-        }
-
-        for (const acc of Object.values(rootState.accounts)) {
-            const accFixes = repairAccountIntegrity(acc, defaultFactory);
-            allFixes.push(...accFixes);
-        }
-
-        if (global.HomeWiseAdsUpdate) {
-            global.HomeWiseAdsUpdate.ensureAdQueueState(rootState);
-        }
-
-        lastHealthReport = {
+        lastReport = {
             checkedAt: new Date().toLocaleTimeString('fr-FR'),
-            repairsCount: allFixes.length,
-            fixes: allFixes,
-            status: allFixes.length > 0 ? `Réparé (${allFixes.length})` : 'Optimal • 0 erreur'
+            repairsCount: fixes.length,
+            fixes,
+            status: fixes.length ? `Réparé (${fixes.length})` : 'Optimal • 0 erreur'
         };
-
-        return { repairedRoot: rootState, report: lastHealthReport };
+        return { repairedRoot: root, report: getLastHealthReport() };
     }
 
-    /**
-     * Purge les anciens caches Service Worker et force la mise à jour des assets
-     * tout en conservant intactes les données financières IndexedDB / localStorage.
-     */
     async function repairServiceWorkerAndCaches(saveStateFn) {
         const actions = [];
-        if (typeof saveStateFn === 'function') {
-            saveStateFn();
-            actions.push('Sauvegarde financière vérifiée');
-        }
         try {
-            if ('caches' in window) {
-                const keys = await caches.keys();
-                for (const key of keys) {
-                    await caches.delete(key);
-                }
-                if (keys.length > 0) actions.push(`${keys.length} cache(s) nettoyé(s)`);
-            }
-            if ('serviceWorker' in navigator) {
-                const regs = await navigator.serviceWorker.getRegistrations();
-                for (const reg of regs) {
-                    await reg.update();
-                }
-                if (regs.length > 0) actions.push('Service Worker réactualisé');
+            if (typeof saveStateFn === 'function') {
+                await saveStateFn();
+                actions.push('Données financières sauvegardées');
             }
         } catch (_) {
-            actions.push('Vérification cache locale terminée');
+            return ['Sauvegarde impossible : réparation annulée'];
+        }
+
+        // Vider le cache hors ligne rendrait l’application inaccessible.
+        if (global.navigator && global.navigator.onLine === false) {
+            actions.push('Hors ligne : cache conservé');
+            return actions;
+        }
+
+        try {
+            if (global.caches && typeof global.caches.keys === 'function') {
+                const keys = (await global.caches.keys()).filter(
+                    (key) => typeof key === 'string' && key.startsWith('homewise-')
+                );
+                await Promise.all(keys.map((key) => global.caches.delete(key)));
+                if (keys.length) actions.push(`${keys.length} cache(s) nettoyé(s)`);
+            }
+            const sw = global.navigator && global.navigator.serviceWorker;
+            if (sw && typeof sw.getRegistrations === 'function') {
+                const registrations = await sw.getRegistrations();
+                await Promise.all(registrations.map((r) => r.update()));
+                if (registrations.length) actions.push('Service Worker actualisé');
+            }
+        } catch (_) {
+            actions.push('Nettoyage du cache incomplet');
         }
         return actions;
     }
 
-    /**
-     * Filet de sécurité global : intercepte toute erreur JS non gérée
-     * et affiche une bannière de récupération en 1 clic si nécessaire.
-     */
     function installGlobalCrashGuard(onAutoRecoverCallback) {
-        window.addEventListener('error', (event) => {
-            console.warn('[HomeWise Auto-Repair] Exception interceptée :', event.message);
-            if (typeof onAutoRecoverCallback === 'function') {
-                onAutoRecoverCallback(event.message || 'Erreur inattendue');
+        if (typeof global.addEventListener !== 'function') return;
+        guardCallback = onAutoRecoverCallback;
+        if (guardInstalled) return;
+        guardInstalled = true;
+
+        let lastSignature = '';
+        let lastAt = 0;
+        let running = false;
+
+        const triggerRecovery = (signature, logLabel, payload) => {
+            if (/ResizeObserver loop|^Script error\.?$/i.test(signature)) return;
+            console.warn(`[HomeWise] ${logLabel} :`, payload);
+            const now = Date.now();
+            if (running || typeof guardCallback !== 'function') return;
+            if (signature === lastSignature && now - lastAt < CRASH_COOLDOWN_MS) return;
+            lastSignature = signature;
+            lastAt = now;
+            running = true;
+            try {
+                guardCallback(signature);
+            } catch (error) {
+                console.error('[HomeWise] Échec de la récupération :', error);
+            } finally {
+                running = false;
             }
-        });
-        window.addEventListener('unhandledrejection', (event) => {
-            console.warn('[HomeWise Auto-Repair] Promesse rejetée interceptée :', event.reason);
-        });
+        };
+
+        errorHandlerRef = (event) => {
+            const message = (event && event.message) || 'Erreur inattendue';
+            triggerRecovery(`err:${message}`, 'Exception interceptée', message);
+        };
+        rejectionHandlerRef = (event) => {
+            const reason = event && event.reason;
+            const message = reason && reason.message ? reason.message : String(reason || 'Promesse rejetée');
+            triggerRecovery(`rej:${message}`, 'Promesse rejetée', reason);
+        };
+
+        global.addEventListener('error', errorHandlerRef);
+        global.addEventListener('unhandledrejection', rejectionHandlerRef);
+    }
+
+    function uninstallGlobalCrashGuard() {
+        if (typeof global.removeEventListener !== 'function') return;
+        if (errorHandlerRef) global.removeEventListener('error', errorHandlerRef);
+        if (rejectionHandlerRef) global.removeEventListener('unhandledrejection', rejectionHandlerRef);
+        errorHandlerRef = null;
+        rejectionHandlerRef = null;
+        guardCallback = null;
+        guardInstalled = false;
     }
 
     function getLastHealthReport() {
-        return lastHealthReport;
+        return { ...lastReport, fixes: lastReport.fixes.slice() };
     }
 
-    global.HomeWiseSelfHeal = {
+    const api = Object.freeze({
         repairAccountIntegrity,
         runFullSystemRepair,
         repairServiceWorkerAndCaches,
         installGlobalCrashGuard,
+        uninstallGlobalCrashGuard,
         getLastHealthReport
-    };
-})(window);
+    });
+
+    global.HomeWiseSelfHeal = api;
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = api;
+    }
+})(typeof window !== 'undefined' ? window : globalThis);

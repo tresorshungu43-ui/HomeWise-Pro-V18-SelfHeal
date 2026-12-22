@@ -1,13 +1,14 @@
 {
-  "name": "HomeWise — Espace Étudiant Pro",
+  "name": "HomeWise — Budget étudiant",
   "short_name": "HomeWise",
-  "description": "Application budgétaire étudiante avec auto-réparation et diffusion publicitaire pendant les mises à jour",
+  "description": "Budget étudiant, carnet et rappels avec stockage local et synchronisation cloud.",
+  "lang": "fr-CD",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
   "background_color": "#EEF2F7",
-  "theme_color": "#1B365D",
+  "theme_color": "#123A63",
+  "categories": ["finance", "education", "productivity"],
   "icons": [
     {
       "src": "assets/icons/icon-192.svg",

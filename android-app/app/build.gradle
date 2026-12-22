@@ -15,7 +15,7 @@ android {
     }
 
     sourceSets {
-        main.assets.srcDirs += "$projectDir/src/main/assets"
+        main.assets.srcDir "$buildDir/generated/homewiseWeb"
     }
 }
 
@@ -26,7 +26,7 @@ tasks.register('syncHomeWiseWeb', Sync) {
         exclude 'server.js', 'setup-admin.js', 'backup-db.js', 'restore-db.js', 'admin-demo.html'
         exclude 'package.json', 'package-lock.json', 'README.md', 'LISEZ-MOI.txt'
     }
-    into "$projectDir/src/main/assets/public"
+    into "$buildDir/generated/homewiseWeb"
 }
 
 tasks.named('preBuild').configure {

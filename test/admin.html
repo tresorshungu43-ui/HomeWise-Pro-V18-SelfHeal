@@ -287,11 +287,11 @@
             <select id="jcPrimaryEngine" aria-label="Moteur principal">
               <option value="gemini" selected>Gemini (contexte &amp; outils)</option>
               <option value="claude">Claude (nuance &amp; code)</option>
-              <option value="gpt">Ultra GPT (raisonnement &amp; synthèse)</option>
+              <option value="gpt">OpenAI</option>
             </select>
             <select id="jcFallbackEngine" aria-label="Moteur de secours">
               <option value="claude" selected>Fallback : Claude</option>
-              <option value="gpt">Fallback : Ultra GPT</option>
+              <option value="gpt">Fallback : OpenAI</option>
               <option value="gemini">Fallback : Gemini</option>
             </select>
             <select id="jcAudioMode" aria-label="Mode audio JC">
@@ -313,7 +313,7 @@
             <button id="jcPollBtn" class="ghost">Tester polling</button>
           </div>
 
-          <div id="jcResponseBox" class="jc-response" style="margin-bottom:12px;">JC en veille : prêt à croiser Gemini, Claude et Ultra GPT selon l'état réel de la console.</div>
+          <div id="jcResponseBox" class="jc-response" style="margin-bottom:12px;">Démo locale : aucun fournisseur IA n’est connecté.</div>
 
           <div class="kpi-label" style="margin-bottom:6px;">Anticipations actives</div>
           <ul class="audit-list" id="jcAnticipationList" style="margin-bottom:12px;"></ul>
@@ -553,7 +553,7 @@
       jc: {
         enabled: true, mode: "auto", primary: "gemini", fallback: "claude",
         audioMode: "base64", endpoint: "", pollSec: 15,
-        lastResponse: "JC en veille : prêt à croiser Gemini, Claude et Ultra GPT selon l'état réel de la console.",
+        lastResponse: "Démo locale : aucun fournisseur IA n’est connecté.",
         queue: ["JC prêt — surveillance HomeWise active."]
       },
       primeAccounts: [
@@ -566,7 +566,7 @@
       keys: [
         { id: "key_1", name: "Backend principal HomeWise", masked: "hw_live_7c50...1c03", env: "live", scopes: ["devices:read", "devices:write", "webhooks:manage"], status: "revoked", rpm: 300, expiresInDays: 5 }
       ],
-      audit: ["JC_MULTI_ENGINE_INIT · Gemini + Claude + Ultra GPT · 21/12/2026 16:36:00"]
+      audit: ["Mode de démonstration locale — aucune connexion fournisseur"]
     };
 
     function loadState() {

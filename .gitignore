@@ -13,6 +13,9 @@ build/
 android-app/.gradle-home/
 android-app/.gradle/
 android-app/build/
+.codacy/
+.vscode/
+.github/instructions/codacy.instructions.md
 
 # Journaux et fichiers temporaires
 npm-debug.log*

@@ -260,7 +260,7 @@
 
       <div data-views="dashboard,jc">
         <section class="panel" id="jc-panel">
-          <p role="note" style="margin:0 0 12px;padding:10px 12px;border:1px solid rgba(234,179,8,.45);border-radius:10px;color:var(--muted);">Mode dÃ©mo locale : aucun appel rÃ©el Ã  Claude, Gemini ou ChatGPT n'est configurÃ©. Les choix de moteur simulent seulement le routage.</p>
+          <p role="note" style="margin:0 0 12px;padding:10px 12px;border:1px solid rgba(234,179,8,.45);border-radius:10px;color:var(--muted);">Démo locale : aucun fournisseur IA n’est connecté. Les sélecteurs de moteur sont simulés.</p>
           <div class="panel-head">
             <h3 style="margin:0;">JC · Assistante précise, anticipatif &amp; multi-ressources</h3>
             <div class="row-actions">
@@ -303,11 +303,11 @@
             <select id="jcPrimaryEngine" aria-label="Moteur principal">
               <option value="gemini" selected>Gemini (contexte &amp; outils)</option>
               <option value="claude">Claude (nuance &amp; code)</option>
-              <option value="gpt">Ultra GPT (raisonnement &amp; synthèse)</option>
+              <option value="gpt">OpenAI</option>
             </select>
             <select id="jcFallbackEngine" aria-label="Moteur de secours">
               <option value="claude" selected>Fallback : Claude</option>
-              <option value="gpt">Fallback : Ultra GPT</option>
+              <option value="gpt">Fallback : OpenAI</option>
               <option value="gemini">Fallback : Gemini</option>
             </select>
             <select id="jcAudioMode" aria-label="Mode audio JC">
@@ -329,7 +329,7 @@
             <button id="jcPollBtn" class="ghost">Tester polling</button>
           </div>
 
-          <div id="jcResponseBox" class="jc-response" style="margin-bottom:12px;">JC en veille : prêt à croiser Gemini, Claude et Ultra GPT selon l'état réel de la console.</div>
+          <div id="jcResponseBox" class="jc-response" style="margin-bottom:12px;">Démo locale : aucun fournisseur IA n’est connecté.</div>
 
           <div class="kpi-label" style="margin-bottom:6px;">Anticipations actives</div>
           <ul class="audit-list" id="jcAnticipationList" style="margin-bottom:12px;"></ul>
@@ -569,7 +569,7 @@
       jc: {
         enabled: true, mode: "auto", primary: "gemini", fallback: "claude",
         audioMode: "base64", endpoint: "", pollSec: 15,
-        lastResponse: "JC en veille : prêt à croiser Gemini, Claude et Ultra GPT selon l'état réel de la console.",
+        lastResponse: "Démo locale : aucun fournisseur IA n’est connecté.",
         queue: ["JC prêt — surveillance HomeWise active."]
       },
       primeAccounts: [
@@ -582,7 +582,7 @@
       keys: [
         { id: "key_1", name: "Backend principal HomeWise", masked: "hw_live_7c50...1c03", env: "live", scopes: ["devices:read", "devices:write", "webhooks:manage"], status: "revoked", rpm: 300, expiresInDays: 5 }
       ],
-      audit: ["JC_MULTI_ENGINE_INIT · Gemini + Claude + Ultra GPT · 21/12/2026 16:36:00"]
+      audit: ["Mode de démonstration locale — aucune connexion fournisseur"]
     };
 
     function loadState() {
@@ -691,12 +691,12 @@
       document.getElementById("jcAudioMode").value = state.jc.audioMode;
       document.getElementById("jcEndpoint").value = state.jc.endpoint || "";
       document.getElementById("jcPollSec").value = state.jc.pollSec || 15;
-      if (/Ultra GPT|JC_MULTI_ENGINE_INIT|croiser Gemini/i.test(state.jc.lastResponse || "")) {
-        state.jc.lastResponse = "Local demo: no Gemini, Claude, or ChatGPT provider is connected.";
+      if (/^JC en veille/i.test(state.jc.lastResponse || "")) {
+        state.jc.lastResponse = "Démo locale : aucun fournisseur IA n’est connecté.";
       }
       document.getElementById("jcResponseBox").textContent = state.jc.lastResponse;
-      document.getElementById("kpiJcEngine").textContent = "Local demo";
-      document.getElementById("syncTime").textContent = "No external AI provider connected";
+      document.getElementById("kpiJcEngine").textContent = "Démo locale";
+      document.getElementById("syncTime").textContent = "Aucun fournisseur IA externe connecté";
       document.getElementById("jcAnticipationList").innerHTML = computeAnticipations().map((t) => `<li class=\"audit-item\">${esc(t)}</li>`).join("");
       document.getElementById("jcQueueList").innerHTML = (state.jc.queue || []).slice(0, 12).map((q) => `<li class=\"audit-item\">${esc(q)}</li>`).join("");
     }
